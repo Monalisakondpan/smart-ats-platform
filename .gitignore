@@ -1,0 +1,16 @@
+node_modules/
+dist/
+target/
+.angular/
+.vite/
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+uploads/*
+!uploads/.gitkeep
+.idea/
+.vscode/
+.DS_Store
+*.log

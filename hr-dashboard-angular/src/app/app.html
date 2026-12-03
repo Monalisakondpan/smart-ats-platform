@@ -1,0 +1,106 @@
+<div class="dashboard">
+  <header class="topbar">
+    <h1>Smart ATS — Recruiter Dashboard</h1>
+    <span class="badge">Live Pipeline</span>
+  </header>
+
+  @if (errorMessage()) {
+    <div class="alert">{{ errorMessage() }}</div>
+  }
+
+  <div class="grid">
+    <!-- Left Column: Post Job & Select Job -->
+    <aside class="panel">
+      <h2>Post a New Job</h2>
+      <form (ngSubmit)="createJob()" class="job-form">
+        <input type="text" [(ngModel)]="newTitle" name="title" placeholder="Job Title (e.g. Full Stack Engineer)" required />
+        <textarea [(ngModel)]="newDescription" name="description" rows="2" placeholder="Short job description"></textarea>
+        <input type="text" [(ngModel)]="newSkills" name="skills" placeholder="Required Skills (comma-separated: Java, React, Docker)" required />
+        <button type="submit" class="btn-primary">+ Publish Job</button>
+      </form>
+
+      <hr />
+      <h2>Open Jobs ({{ jobs().length }})</h2>
+      <ul class="job-list">
+        @for (job of jobs(); track job.id) {
+          <li [class.active]="job.id === selectedJobId()" (click)="selectJob(job.id)">
+            <strong>{{ job.title }}</strong>
+            <div class="skills-mini">{{ job.requiredSkills.join(', ') }}</div>
+          </li>
+        }
+      </ul>
+    </aside>
+
+    <!-- Right Column: Ranked Candidates & Stage Controls -->
+    <main class="panel">
+      <div class="panel-header">
+        <h2>Ranked Candidates (Best Match First)</h2>
+        @if (selectedJobId() !== null) {
+          <div class="header-actions">
+            <button (click)="selectJob(selectedJobId()!)" class="btn-refresh">↻ Refresh</button>
+            <button (click)="closeJob(selectedJobId()!)" class="btn-reject">Close Job</button>
+          </div>
+        }
+      </div>
+
+      @if (candidates().length === 0) {
+        <p class="empty">No applications yet for this job.</p>
+      }
+
+      @for (app of candidates(); track app.id) {
+        <div class="candidate-card">
+          <div class="card-top">
+            <div>
+              <strong>{{ app.candidateName || ('Candidate #' + app.candidateId) }}</strong>
+              @if (app.candidateEmail) {
+                <span class="file-name"> · {{ app.candidateEmail }}</span>
+              }
+              <div class="file-name">
+                Application #{{ app.id }} ·
+                <a [href]="resumeUrl(app.id)" target="_blank" rel="noopener">Open resume (PDF)</a>
+              </div>
+            </div>
+
+            @switch (app.parseStatus) {
+              @case ('PENDING') {
+                <div class="score-box score-pending">Scoring…</div>
+              }
+              @case ('FAILED') {
+                <div class="score-box score-failed">Scoring failed</div>
+              }
+              @case ('NO_TEXT') {
+                <div class="score-box score-failed">No text — read manually</div>
+              }
+              @default {
+                <div class="score-box">{{ app.matchScore }}% Match</div>
+              }
+            }
+          </div>
+
+          <div class="tags">
+            <span class="stage-pill">{{ app.stage }}</span>
+            @for (skill of app.extractedSkills; track skill) {
+              <span class="skill-pill">✓ {{ skill }}</span>
+            }
+          </div>
+
+          <!-- Allowed next stages (the server checks these too) -->
+          <div class="actions">
+            @if (app.stage === 'APPLIED') {
+              <button (click)="moveStage(app.id, 'SCREENING')" class="btn-step">Move to Screening</button>
+            }
+            @if (app.stage === 'SCREENING') {
+              <button (click)="moveStage(app.id, 'INTERVIEW')" class="btn-step">Move to Interview</button>
+            }
+            @if (app.stage === 'INTERVIEW') {
+              <button (click)="moveStage(app.id, 'OFFER')" class="btn-offer">Send Offer</button>
+            }
+            @if (app.stage !== 'OFFER' && app.stage !== 'REJECTED') {
+              <button (click)="moveStage(app.id, 'REJECTED')" class="btn-reject">Reject</button>
+            }
+          </div>
+        </div>
+      }
+    </main>
+  </div>
+</div>

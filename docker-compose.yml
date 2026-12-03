@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ats-postgres
+    environment:
+      POSTGRES_DB: smart_ats_db
+      POSTGRES_USER: ats_admin
+      POSTGRES_PASSWORD: ats_password123
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - ats-network
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: ats-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ats_admin
+      RABBITMQ_DEFAULT_PASS: ats_password123
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    networks:
+      - ats-network
+
+volumes:
+  postgres_data:
+
+networks:
+  ats-network:
+    driver: bridge

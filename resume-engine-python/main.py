@@ -1,0 +1,256 @@
+import json
+import logging
+import os
+import threading
+import time
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from typing import Dict
+
+import pika
+import psycopg2
+from fastapi import FastAPI, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pypdf import PdfReader
+
+from dsa_matcher import CandidateRanking, calculate_match_score
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+log = logging.getLogger("resume-engine")
+
+# ---------------------------------------------------------------- config
+# Every value can be overridden with an environment variable.
+# Defaults match docker-compose.yml so local dev still works with zero setup.
+DB_HOST = os.getenv("DB_HOST", "localhost")
+DB_PORT = int(os.getenv("DB_PORT", "5433"))
+DB_NAME = os.getenv("DB_NAME", "smart_ats_db")
+DB_USER = os.getenv("DB_USER", "ats_admin")
+DB_PASSWORD = os.getenv("DB_PASSWORD", "ats_password123")
+
+MQ_HOST = os.getenv("MQ_HOST", "localhost")
+MQ_PORT = int(os.getenv("MQ_PORT", "5672"))
+MQ_USER = os.getenv("MQ_USER", "ats_admin")
+MQ_PASSWORD = os.getenv("MQ_PASSWORD", "ats_password123")
+
+UPLOADS_DIR = Path(
+    os.getenv("UPLOADS_DIR", Path(__file__).resolve().parent.parent / "uploads")
+).resolve()
+
+CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:4200").split(",")
+
+RESUME_QUEUE = "resume.parse.queue"
+FAILED_QUEUE = "resume.parse.failed"  # messages that can never succeed land here
+MAX_RETRIES = 5
+
+# In-memory ranking per job. Guarded by a lock: worker thread writes, API thread reads.
+# The database is the source of truth; this is rebuilt from it on startup.
+job_rankings: Dict[int, CandidateRanking] = {}
+rankings_lock = threading.Lock()
+
+
+class PermanentError(Exception):
+    """Retrying will never help (bad file, missing job, bad message)."""
+
+
+# ---------------------------------------------------------------- database
+@contextmanager
+def db_cursor():
+    """Opens a connection, commits on success, rolls back on error, always closes."""
+    conn = psycopg2.connect(
+        host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASSWORD
+    )
+    try:
+        with conn:  # commit / rollback
+            with conn.cursor() as cur:
+                yield cur
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- resume processing
+def extract_text_from_pdf(pdf_path: Path) -> str:
+    try:
+        reader = PdfReader(str(pdf_path))
+        return "\n".join((page.extract_text() or "") for page in reader.pages)
+    except Exception as exc:  # corrupt / encrypted / not a PDF
+        raise PermanentError(f"Cannot read PDF: {exc}") from exc
+
+
+def process_resume_event(payload: dict) -> None:
+    try:
+        application_id = int(payload["applicationId"])
+        job_id = int(payload["jobId"])
+        resume_file = str(payload["resumeFileName"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PermanentError(f"Bad message shape: {exc}") from exc
+
+    pdf_path = (UPLOADS_DIR / resume_file).resolve()
+
+    # Never read outside the uploads folder, whatever the message says.
+    if not pdf_path.is_relative_to(UPLOADS_DIR):
+        raise PermanentError(f"Path escapes uploads dir: {resume_file}")
+    if not pdf_path.is_file():
+        raise PermanentError(f"File not found: {pdf_path}")
+
+    log.info("Processing application #%s -> %s", application_id, resume_file)
+
+    resume_text = extract_text_from_pdf(pdf_path)
+    has_text = bool(resume_text.strip())
+    if not has_text:
+        # Scanned / image PDF. We have no OCR yet. Mark it so a human reads it.
+        log.warning("Application #%s: no extractable text (scanned PDF?)", application_id)
+    parse_status = "DONE" if has_text else "NO_TEXT"
+
+    with db_cursor() as cur:
+        cur.execute("SELECT required_skills FROM jobs WHERE id = %s;", (job_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise PermanentError(f"Job #{job_id} not found")
+        required_skills = row[0] or []
+
+        score, matched_skills = calculate_match_score(required_skills, resume_text)
+
+        # Only move APPLIED -> SCREENING, and only when the resume had readable text.
+        # If a recruiter already moved the application, leave their decision alone.
+        cur.execute(
+            """
+            UPDATE applications
+            SET match_score = %s,
+                extracted_skills = %s,
+                parse_status = %s,
+                stage = CASE WHEN stage = 'APPLIED' AND %s THEN 'SCREENING' ELSE stage END
+            WHERE id = %s;
+            """,
+            (score, matched_skills, parse_status, has_text, application_id),
+        )
+        if cur.rowcount == 0:
+            raise PermanentError(f"Application #{application_id} not found")
+
+    with rankings_lock:
+        job_rankings.setdefault(job_id, CandidateRanking()).push(score, application_id, resume_file)
+
+    log.info("Application #%s scored %s%% (%s) | matched: %s", application_id, score, parse_status, matched_skills)
+
+
+def mark_failed(body: bytes) -> None:
+    """Best effort: tell the database this application could not be scored."""
+    try:
+        application_id = int(json.loads(body.decode("utf-8"))["applicationId"])
+        with db_cursor() as cur:
+            cur.execute(
+                "UPDATE applications SET parse_status = 'FAILED' WHERE id = %s AND parse_status = 'PENDING';",
+                (application_id,),
+            )
+    except Exception as exc:
+        log.warning("Could not mark application as FAILED: %s", exc)
+
+
+def rebuild_rankings() -> None:
+    """After a restart the in-memory ranking is empty. Refill it from the database."""
+    try:
+        with db_cursor() as cur:
+            cur.execute(
+                "SELECT job_id, id, match_score, resume_file_path FROM applications "
+                "WHERE parse_status IN ('DONE', 'NO_TEXT');"
+            )
+            rows = cur.fetchall()
+    except Exception as exc:
+        log.warning("Could not rebuild rankings (is the database migrated?): %s", exc)
+        return
+    with rankings_lock:
+        for job_id, application_id, score, resume in rows:
+            job_rankings.setdefault(job_id, CandidateRanking()).push(float(score or 0), application_id, resume)
+    log.info("Rebuilt rankings from %s applications", len(rows))
+
+
+# ---------------------------------------------------------------- RabbitMQ consumer
+def _publish(channel, queue: str, body: bytes, headers: dict) -> None:
+    channel.basic_publish(
+        exchange="",
+        routing_key=queue,
+        body=body,
+        properties=pika.BasicProperties(
+            delivery_mode=2, content_type="application/json", headers=headers
+        ),
+    )
+
+
+def handle_message(channel, method, properties, body) -> None:
+    headers = dict(properties.headers or {})
+    retries = int(headers.get("retries", 0))
+
+    try:
+        payload = json.loads(body.decode("utf-8"))
+        process_resume_event(payload)
+
+    except (PermanentError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        # Can never succeed. Park it so a human can look, then drop from main queue.
+        log.error("Permanent failure, moving to %s: %s", FAILED_QUEUE, exc)
+        mark_failed(body)
+        _publish(channel, FAILED_QUEUE, body, {**headers, "error": str(exc)[:500]})
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+
+    except Exception as exc:  # likely temporary (DB down, etc.)
+        if retries >= MAX_RETRIES:
+            log.error("Giving up after %s retries, moving to %s: %s", retries, FAILED_QUEUE, exc)
+            mark_failed(body)
+            _publish(channel, FAILED_QUEUE, body, {**headers, "error": str(exc)[:500]})
+        else:
+            delay = min(2 ** retries, 15)  # stay under the broker heartbeat
+            log.warning("Temporary failure (retry %s/%s in %ss): %s", retries + 1, MAX_RETRIES, delay, exc)
+            time.sleep(delay)
+            _publish(channel, RESUME_QUEUE, body, {**headers, "retries": retries + 1})
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+
+    else:
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+
+
+def start_rabbitmq_consumer() -> None:
+    credentials = pika.PlainCredentials(MQ_USER, MQ_PASSWORD)
+    parameters = pika.ConnectionParameters(host=MQ_HOST, port=MQ_PORT, credentials=credentials)
+
+    while True:
+        try:
+            connection = pika.BlockingConnection(parameters)
+            channel = connection.channel()
+            channel.queue_declare(queue=RESUME_QUEUE, durable=True)  # same args as Java side
+            channel.queue_declare(queue=FAILED_QUEUE, durable=True)
+            channel.basic_qos(prefetch_count=1)
+            channel.basic_consume(queue=RESUME_QUEUE, on_message_callback=handle_message)
+            log.info("Connected to RabbitMQ, waiting for resumes...")
+            channel.start_consuming()
+        except Exception as exc:
+            log.warning("RabbitMQ connection lost, retry in 3s: %s", exc)
+            time.sleep(3)
+
+
+# ---------------------------------------------------------------- API
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    rebuild_rankings()
+    threading.Thread(target=start_rabbitmq_consumer, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Smart ATS Resume Intelligence Engine", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/api/health")
+def health_check():
+    return {"status": "UP", "service": "resume-engine-python"}
+
+
+@app.get("/api/rankings/{job_id}")
+def get_top_candidates(job_id: int, top_k: int = Query(5, ge=1, le=100)):
+    with rankings_lock:
+        ranking = job_rankings.get(job_id)
+        top = ranking.get_top_k(top_k) if ranking else []
+    return {"job_id": job_id, "top_candidates": top}
