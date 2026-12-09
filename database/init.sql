@@ -1,3 +1,6 @@
+-- 0. pgcrypto: lets the seed data below store real bcrypt password hashes
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
 -- 1. Users Table (Recruiters & Candidates)
 CREATE TABLE users (
     id SERIAL PRIMARY KEY,
@@ -42,12 +45,16 @@ CREATE TABLE applications (
 CREATE INDEX idx_applications_job_score ON applications(job_id, match_score DESC);
 CREATE INDEX idx_applications_candidate ON applications(candidate_id);
 CREATE INDEX idx_jobs_status ON jobs(status);
+-- Emails are compared in lower case: blocks "Asha@x.com" and "asha@x.com" being two accounts
+CREATE UNIQUE INDEX idx_users_email_lower ON users (lower(email));
 
 -- 5. Seed Initial test data
--- NOTE: passwords are placeholders. Real login (hashed passwords) comes in the next batch.
+-- DEV ONLY: both users log in with the password  ChangeMe123!
+-- crypt(..., gen_salt('bf', 10)) makes the same kind of bcrypt hash that Spring creates,
+-- so the plain password is never stored.
 INSERT INTO users (full_name, email, password_hash, role) VALUES
-('Priya Sharma', 'recruiter@smartats.com', 'hashed_pass_123', 'RECRUITER'),
-('Rahul Verma', 'rahul@example.com', 'hashed_pass_123', 'CANDIDATE');
+('Priya Sharma', 'recruiter@smartats.com', crypt('ChangeMe123!', gen_salt('bf', 10)), 'RECRUITER'),
+('Rahul Verma', 'rahul@example.com', crypt('ChangeMe123!', gen_salt('bf', 10)), 'CANDIDATE');
 
 INSERT INTO jobs (recruiter_id, title, description, required_skills) VALUES
 (1, 'Backend Software Engineer', 'Looking for a strong backend developer with microservices experience.', ARRAY['Java', 'Spring Boot', 'PostgreSQL', 'Docker']);

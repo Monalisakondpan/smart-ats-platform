@@ -8,6 +8,9 @@ public interface ApplicationRepository extends JpaRepository<Application, Intege
     // Best score first. On a tie, the person who applied first comes first.
     List<Application> findByJobIdOrderByMatchScoreDescAppliedAtAsc(Integer jobId);
 
+    // A candidate's own applications, newest first
+    List<Application> findByCandidateIdOrderByAppliedAtDesc(Integer candidateId);
+
     // Checks if a candidate already applied to this job
     boolean existsByJobIdAndCandidateId(Integer jobId, Integer candidateId);
 }

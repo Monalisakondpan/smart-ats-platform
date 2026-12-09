@@ -2,9 +2,11 @@ package com.smartats.core_service.dto;
 
 import java.util.List;
 
-/** Only these fields can be set when creating a job. The client cannot choose the id or status. */
+/**
+ * Only these fields can be set when creating a job.
+ * The recruiter is the logged-in user, never taken from the request.
+ */
 public record CreateJobRequest(
-        Integer recruiterId,
         String title,
         String description,
         List<String> requiredSkills) {

@@ -1,6 +1,8 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { API_BASE, User, errorMessage } from './api';
+import { Login } from './login';
 
 export interface Job {
   id: number;
@@ -26,23 +28,23 @@ export interface Candidate {
   appliedAt: string;
 }
 
-// TODO (next batch): replace with the logged-in recruiter.
-const RECRUITER_ID = 1;
 const POLL_EVERY_MS = 3000;
 const MAX_POLLS = 10;
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, Login],
   templateUrl: './app.html',
   styleUrl: './app.css'
 })
 export class App implements OnInit, OnDestroy {
   private http = inject(HttpClient);
-  private apiBase = 'http://localhost:8080/api';
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private pollCount = 0;
+
+  // undefined = still checking the login cookie | null = logged out | User = logged in
+  user = signal<User | null | undefined>(undefined);
 
   // Signals update the screen by themselves. No manual change detection needed.
   jobs = signal<Job[]>([]);
@@ -55,26 +57,67 @@ export class App implements OnInit, OnDestroy {
   newSkills = '';
 
   ngOnInit() {
-    this.loadJobs();
+    // Still logged in from before (valid cookie)? Then go straight to the dashboard.
+    this.http.get<User>(`${API_BASE}/auth/me`).subscribe({
+      next: (user) => {
+        if (user.role === 'RECRUITER') this.onLoggedIn(user);
+        else this.user.set(null); // a candidate's cookie: show the recruiter login instead
+      },
+      error: () => this.user.set(null) // 401 = not logged in, that is fine
+    });
   }
 
   ngOnDestroy() {
     this.stopPolling();
   }
 
+  onLoggedIn(user: User) {
+    this.user.set(user);
+    this.errorMessage.set('');
+    this.loadJobs();
+  }
+
+  logout() {
+    this.http.post(`${API_BASE}/auth/logout`, {}).subscribe({
+      // Even if the server is unreachable, forget everything on this screen.
+      next: () => this.clearSession(''),
+      error: () => this.clearSession('')
+    });
+  }
+
+  /** Forget the recruiter and their data. Never leave one recruiter's candidates on screen. */
+  private clearSession(message: string) {
+    this.stopPolling();
+    this.user.set(null);
+    this.jobs.set([]);
+    this.candidates.set([]);
+    this.selectedJobId.set(null);
+    this.errorMessage.set(message);
+  }
+
+  /** 401 = the login expired or the server restarted: back to the login screen. */
+  private handleError(err: unknown, fallback: string) {
+    if (err instanceof HttpErrorResponse && err.status === 401) {
+      this.clearSession('Your session has ended. Please log in again.');
+    } else {
+      this.errorMessage.set(errorMessage(err, fallback));
+    }
+  }
+
   resumeUrl(applicationId: number): string {
-    return `${this.apiBase}/applications/${applicationId}/resume`;
+    return `${API_BASE}/applications/${applicationId}/resume`;
   }
 
   loadJobs() {
-    this.http.get<Job[]>(`${this.apiBase}/jobs`).subscribe({
+    // Only MY jobs. The server decides who "my" is from the login cookie.
+    this.http.get<Job[]>(`${API_BASE}/jobs/mine`).subscribe({
       next: (data) => {
         this.jobs.set(data);
         if (data.length > 0 && this.selectedJobId() === null) {
           this.selectJob(data[0].id);
         }
       },
-      error: () => this.errorMessage.set('Could not load jobs from the Java service.')
+      error: (err) => this.handleError(err, 'Could not load your jobs.')
     });
   }
 
@@ -87,13 +130,13 @@ export class App implements OnInit, OnDestroy {
 
   private loadCandidates(jobId: number) {
     this.stopPolling();
-    this.http.get<Candidate[]>(`${this.apiBase}/applications/job/${jobId}`).subscribe({
+    this.http.get<Candidate[]>(`${API_BASE}/applications/job/${jobId}`).subscribe({
       next: (data) => {
         if (this.selectedJobId() !== jobId) return; // user already clicked another job
         this.candidates.set(data);
         this.pollWhileScoring(jobId, data);
       },
-      error: () => this.errorMessage.set('Could not load candidates.')
+      error: (err) => this.handleError(err, 'Could not load candidates.')
     });
   }
 
@@ -114,14 +157,14 @@ export class App implements OnInit, OnDestroy {
 
   createJob() {
     if (!this.newTitle.trim() || !this.newSkills.trim()) return;
+    // No recruiterId: the server makes the logged-in recruiter the owner.
     const payload = {
-      recruiterId: RECRUITER_ID,
       title: this.newTitle,
       description: this.newDescription || 'Open position',
       requiredSkills: this.newSkills.split(',').map((s) => s.trim()).filter(Boolean)
     };
 
-    this.http.post<Job>(`${this.apiBase}/jobs`, payload).subscribe({
+    this.http.post<Job>(`${API_BASE}/jobs`, payload).subscribe({
       next: (created) => {
         this.jobs.update((list) => [...list, created]);
         this.newTitle = '';
@@ -129,12 +172,12 @@ export class App implements OnInit, OnDestroy {
         this.newSkills = '';
         this.selectJob(created.id);
       },
-      error: (err) => this.errorMessage.set(err.error?.error || 'Failed to create job.')
+      error: (err) => this.handleError(err, 'Failed to create job.')
     });
   }
 
   closeJob(jobId: number) {
-    this.http.patch<Job>(`${this.apiBase}/jobs/${jobId}/status`, { status: 'CLOSED' }).subscribe({
+    this.http.patch<Job>(`${API_BASE}/jobs/${jobId}/status`, { status: 'CLOSED' }).subscribe({
       next: () => {
         const remaining = this.jobs().filter((j) => j.id !== jobId);
         this.jobs.set(remaining);
@@ -145,18 +188,18 @@ export class App implements OnInit, OnDestroy {
           this.candidates.set([]);
         }
       },
-      error: (err) => this.errorMessage.set(err.error?.error || 'Could not close the job.')
+      error: (err) => this.handleError(err, 'Could not close the job.')
     });
   }
 
   moveStage(applicationId: number, nextStage: string) {
     this.errorMessage.set('');
-    this.http.patch<Candidate>(`${this.apiBase}/applications/${applicationId}/stage`, { stage: nextStage }).subscribe({
+    this.http.patch<Candidate>(`${API_BASE}/applications/${applicationId}/stage`, { stage: nextStage }).subscribe({
       next: () => {
         const jobId = this.selectedJobId();
         if (jobId !== null) this.selectJob(jobId);
       },
-      error: (err) => this.errorMessage.set(err.error?.error || 'Invalid stage transition')
+      error: (err) => this.handleError(err, 'Invalid stage transition')
     });
   }
 }

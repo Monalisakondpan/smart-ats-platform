@@ -135,3 +135,57 @@
 .submit-btn:hover:not(:disabled) { background: #1d4ed8; }
 .submit-btn:focus-visible { outline: 2px solid #1e3a8a; outline-offset: 2px; }
 .submit-btn:disabled { background: #94a3b8; cursor: not-allowed; }
+
+/* ---------- login / account ---------- */
+.right-stack { display: flex; flex-direction: column; gap: 20px; }
+.hint { font-weight: 400; font-size: 13px; color: #64748b; }
+.switch-mode { margin-top: 16px; color: #475569; font-size: 15px; }
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #2563eb;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.link-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.user-box { display: flex; align-items: center; gap: 10px; }
+.logout-btn {
+  background: transparent;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.logout-btn:hover { background: #1e293b; }
+.logout-btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+
+/* ---------- my applications ---------- */
+.my-apps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.my-app {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.small { font-size: 13px; }
+.stage {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #e2e8f0;
+  color: #334155;
+}
+.stage-screening { background: #fef9c3; color: #854d0e; }
+.stage-interview { background: #dbeafe; color: #1e40af; }
+.stage-offer { background: #dcfce7; color: #166534; }
+.stage-rejected { background: #f1f5f9; color: #64748b; }

@@ -1,0 +1,48 @@
+// One place for every call to the Java service, so login rules are applied the same way everywhere.
+
+export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080/api';
+
+/** An error from the server, with the HTTP status (401 = not logged in, 403, 409, ...). */
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * fetch() with our two security rules built in:
+ *  1. credentials: 'include'  -> the browser sends the HttpOnly login cookie
+ *     (JavaScript can never read that cookie; the browser just attaches it).
+ *  2. X-Requested-With on every change (POST/PATCH...) -> the server's CSRF check
+ *     (CsrfHeaderFilter) refuses changes without it.
+ * Returns the parsed JSON (or null for an empty reply). Throws ApiError on any non-2xx.
+ */
+export async function api(path, { method = 'GET', body, json } = {}) {
+  const headers = {};
+  if (method !== 'GET') headers['X-Requested-With'] = 'XMLHttpRequest';
+
+  let payload = body; // FormData (file upload) is sent as-is; the browser sets its Content-Type
+  if (json !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(json);
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: payload,
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'Could not reach the server. Is the Java service running on port 8080?');
+  }
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(response.status, data?.error || `Request failed (${response.status}).`);
+  }
+  return data;
+}

@@ -1,13 +1,25 @@
 <div class="dashboard">
   <header class="topbar">
     <h1>Smart ATS — Recruiter Dashboard</h1>
-    <span class="badge">Live Pipeline</span>
+    @if (user(); as me) {
+      <div class="user-box">
+        <span class="badge">{{ me.fullName }}</span>
+        <button type="button" class="btn-logout" (click)="logout()">Log out</button>
+      </div>
+    } @else {
+      <span class="badge">Live Pipeline</span>
+    }
   </header>
 
   @if (errorMessage()) {
-    <div class="alert">{{ errorMessage() }}</div>
+    <div class="alert" role="alert">{{ errorMessage() }}</div>
   }
 
+  @if (user() === undefined) {
+    <p class="empty">Checking your login…</p>
+  } @else if (user() === null) {
+    <app-login (loggedIn)="onLoggedIn($event)" />
+  } @else {
   <div class="grid">
     <!-- Left Column: Post Job & Select Job -->
     <aside class="panel">
@@ -20,7 +32,7 @@
       </form>
 
       <hr />
-      <h2>Open Jobs ({{ jobs().length }})</h2>
+      <h2>My Open Jobs ({{ jobs().length }})</h2>
       <ul class="job-list">
         @for (job of jobs(); track job.id) {
           <li [class.active]="job.id === selectedJobId()" (click)="selectJob(job.id)">
@@ -43,7 +55,9 @@
         }
       </div>
 
-      @if (candidates().length === 0) {
+      @if (selectedJobId() === null) {
+        <p class="empty">You have no open jobs yet. Post one on the left to start receiving applications.</p>
+      } @else if (candidates().length === 0) {
         <p class="empty">No applications yet for this job.</p>
       }
 
@@ -103,4 +117,5 @@
       }
     </main>
   </div>
+  }
 </div>

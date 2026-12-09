@@ -1,7 +1,12 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { App } from './app';
+import { API_BASE, apiInterceptor } from './api';
+
+const RECRUITER = { id: 1, fullName: 'Priya Sharma', email: 'recruiter@smartats.com', role: 'RECRUITER' };
+const CANDIDATE = { id: 2, fullName: 'Rahul Verma', email: 'rahul@example.com', role: 'CANDIDATE' };
+const NOT_LOGGED_IN = { status: 401, statusText: 'Unauthorized' };
 
 describe('App', () => {
   let http: HttpTestingController;
@@ -9,41 +14,108 @@ describe('App', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideHttpClient(withInterceptors([apiInterceptor])), provideHttpClientTesting()],
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
   });
 
-  it('should create the app', () => {
+  afterEach(() => http.verify()); // fails if the app made a request we did not expect
+
+  async function render() {
     const fixture = TestBed.createComponent(App);
-    expect(fixture.componentInstance).toBeTruthy();
-  });
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  async function settle(fixture: Awaited<ReturnType<typeof render>>) {
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return (fixture.nativeElement as HTMLElement).textContent ?? '';
+  }
 
   it('should render the dashboard title', async () => {
-    const fixture = TestBed.createComponent(App);
-    fixture.detectChanges();
-    http.expectOne('http://localhost:8080/api/jobs').flush([]);
-    await fixture.whenStable();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Smart ATS');
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
+    await settle(fixture);
+    expect((fixture.nativeElement as HTMLElement).querySelector('h1')?.textContent).toContain('Smart ATS');
   });
 
-  it('should show candidate name and scoring state', async () => {
-    const fixture = TestBed.createComponent(App);
-    fixture.detectChanges();
-    http.expectOne('http://localhost:8080/api/jobs').flush([
+  it('shows the login form when not logged in, and loads no jobs', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
+    const text = await settle(fixture);
+    expect(text).toContain('Recruiter login');
+    // http.verify() in afterEach proves no /jobs request was made
+  });
+
+  it('shows the login form for a candidate cookie, never the dashboard', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(CANDIDATE);
+    const text = await settle(fixture);
+    expect(text).toContain('Recruiter login');
+    expect(text).not.toContain('Ranked Candidates');
+  });
+
+  it('a logged-in recruiter sees only their own jobs, with names and scores', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine`).flush([
       { id: 1, recruiterId: 1, title: 'Backend', description: 'd', requiredSkills: ['Java'], status: 'OPEN' },
     ]);
-    http.expectOne('http://localhost:8080/api/applications/job/1').flush([
+    http.expectOne(`${API_BASE}/applications/job/1`).flush([
       {
         id: 7, jobId: 1, candidateId: 2, candidateName: 'Rahul Verma', candidateEmail: 'r@x.com',
         stage: 'APPLIED', parseStatus: 'DONE', matchScore: 75, extractedSkills: ['Java'], appliedAt: '2026-11-29T10:00:00',
       },
     ]);
-    await fixture.whenStable();
-    fixture.detectChanges();
-    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    const text = await settle(fixture);
+    expect(text).toContain('Priya Sharma');
     expect(text).toContain('Rahul Verma');
     expect(text).toContain('75% Match');
+  });
+
+  it('goes back to the login form when the session expires', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
+    const text = await settle(fixture);
+    expect(text).toContain('Your session has ended');
+    expect(text).toContain('Recruiter login');
+  });
+});
+
+describe('apiInterceptor', () => {
+  let http: HttpTestingController;
+  let client: HttpClient;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(withInterceptors([apiInterceptor])), provideHttpClientTesting()],
+    });
+    http = TestBed.inject(HttpTestingController);
+    client = TestBed.inject(HttpClient);
+  });
+
+  it('sends the login cookie on reads, without the CSRF header', () => {
+    client.get(`${API_BASE}/jobs/mine`).subscribe();
+    const req = http.expectOne(`${API_BASE}/jobs/mine`);
+    expect(req.request.withCredentials).toBe(true);
+    expect(req.request.headers.has('X-Requested-With')).toBe(false);
+    req.flush([]);
+  });
+
+  it('adds the CSRF header on changes', () => {
+    client.patch(`${API_BASE}/applications/7/stage`, { stage: 'SCREENING' }).subscribe();
+    const req = http.expectOne(`${API_BASE}/applications/7/stage`);
+    expect(req.request.withCredentials).toBe(true);
+    expect(req.request.headers.get('X-Requested-With')).toBe('XMLHttpRequest');
+    req.flush({});
+  });
+
+  it('never sends our cookie to other websites', () => {
+    client.get('https://example.com/data').subscribe();
+    const req = http.expectOne('https://example.com/data');
+    expect(req.request.withCredentials).toBe(false);
+    req.flush({});
   });
 });

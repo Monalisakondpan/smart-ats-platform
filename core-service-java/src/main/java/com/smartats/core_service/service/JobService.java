@@ -4,7 +4,7 @@ import com.smartats.core_service.dto.CreateJobRequest;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.repository.JobRepository;
-import com.smartats.core_service.repository.UserRepository;
+import com.smartats.core_service.security.AuthUser;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -19,18 +19,22 @@ public class JobService {
     private static final int MAX_SKILLS = 30;
 
     private final JobRepository jobRepository;
-    private final UserRepository userRepository;
 
-    public JobService(JobRepository jobRepository, UserRepository userRepository) {
+    public JobService(JobRepository jobRepository) {
         this.jobRepository = jobRepository;
-        this.userRepository = userRepository;
     }
 
+    /** Public job board: every open job. */
     public List<Job> getOpenJobs() {
         return jobRepository.findByStatus("OPEN");
     }
 
-    public Job createJob(CreateJobRequest request) {
+    /** A recruiter's own open jobs. */
+    public List<Job> getMyOpenJobs(AuthUser recruiter) {
+        return jobRepository.findByRecruiterIdAndStatus(recruiter.id(), "OPEN");
+    }
+
+    public Job createJob(CreateJobRequest request, AuthUser recruiter) {
         if (request == null) {
             throw ApiException.badRequest("Request body is required.");
         }
@@ -46,16 +50,9 @@ public class JobService {
         }
         List<String> skills = cleanSkills(request.requiredSkills());
 
-        if (request.recruiterId() == null) {
-            throw ApiException.badRequest("recruiterId is required.");
-        }
-        userRepository.findById(request.recruiterId())
-                .filter(user -> "RECRUITER".equals(user.getRole()))
-                .orElseThrow(() -> ApiException.notFound("Recruiter not found."));
-
-        // A new object every time: the client can never choose the id or overwrite another job.
+        // A new object every time, owned by the logged-in recruiter.
         Job job = new Job();
-        job.setRecruiterId(request.recruiterId());
+        job.setRecruiterId(recruiter.id());
         job.setTitle(title);
         job.setDescription(description);
         job.setRequiredSkills(skills);
@@ -63,12 +60,14 @@ public class JobService {
         return jobRepository.save(job);
     }
 
-    public Job setStatus(Integer jobId, String status) {
+    public Job setStatus(Integer jobId, String status, AuthUser recruiter) {
         String next = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
         if (!next.equals("OPEN") && !next.equals("CLOSED")) {
             throw ApiException.badRequest("Status must be OPEN or CLOSED.");
         }
+        // Someone else's job looks exactly like a job that does not exist (404).
         Job job = jobRepository.findById(jobId)
+                .filter(found -> found.getRecruiterId().equals(recruiter.id()))
                 .orElseThrow(() -> ApiException.notFound("Job not found."));
         job.setStatus(next);
         return jobRepository.save(job);

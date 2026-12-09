@@ -2,6 +2,7 @@ package com.smartats.core_service.service;
 
 import com.smartats.core_service.config.RabbitMQConfig;
 import com.smartats.core_service.dto.ApplicationResponse;
+import com.smartats.core_service.dto.MyApplicationResponse;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
@@ -9,11 +10,13 @@ import com.smartats.core_service.model.User;
 import com.smartats.core_service.repository.ApplicationRepository;
 import com.smartats.core_service.repository.JobRepository;
 import com.smartats.core_service.repository.UserRepository;
+import com.smartats.core_service.security.AuthUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -56,11 +59,16 @@ public class ApplicationService {
         Files.createDirectories(this.uploadDir);
     }
 
-    public ApplicationResponse submitApplication(Integer jobId, Integer candidateId, MultipartFile resumeFile)
+    /** The candidate is ALWAYS the logged-in user. It is never taken from the request. */
+    public ApplicationResponse submitApplication(Integer jobId, AuthUser user, MultipartFile resumeFile)
             throws IOException {
-        if (jobId == null || candidateId == null) {
-            throw ApiException.badRequest("jobId and candidateId are required.");
+        if (jobId == null) {
+            throw ApiException.badRequest("jobId is required.");
         }
+        if (user == null || !user.isCandidate()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only candidates can apply for jobs.");
+        }
+        Integer candidateId = user.id();
 
         Job job = jobRepository.findById(jobId)
                 .orElseThrow(() -> ApiException.notFound("Job not found."));
@@ -68,7 +76,7 @@ public class ApplicationService {
             throw ApiException.conflict("This job is closed.");
         }
         User candidate = userRepository.findById(candidateId)
-                .filter(user -> "CANDIDATE".equals(user.getRole()))
+                .filter(found -> "CANDIDATE".equals(found.getRole()))
                 .orElseThrow(() -> ApiException.notFound("Candidate not found."));
         if (applicationRepository.existsByJobIdAndCandidateId(jobId, candidateId)) {
             throw ApiException.conflict("You have already applied to this job.");
@@ -117,8 +125,10 @@ public class ApplicationService {
         return toResponse(saved, candidate);
     }
 
-    public ApplicationResponse updateStage(Integer applicationId, String nextStage) {
+    /** Only the recruiter who owns the job may move its applications. */
+    public ApplicationResponse updateStage(Integer applicationId, String nextStage, AuthUser recruiter) {
         Application app = applicationRepository.findById(applicationId)
+                .filter(found -> ownsJob(found.getJobId(), recruiter))
                 .orElseThrow(() -> ApiException.notFound("Application not found."));
 
         String target = StageRules.requireValidTransition(app.getStage(), nextStage);
@@ -129,7 +139,42 @@ public class ApplicationService {
         return toResponse(saved, candidate);
     }
 
-    public List<ApplicationResponse> getRankedCandidatesForJob(Integer jobId) {
+    /** A candidate's own applications, newest first. Only ever their own: the id comes from the login. */
+    public List<MyApplicationResponse> getMyApplications(AuthUser candidate) {
+        if (candidate == null || !candidate.isCandidate()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only candidates have applications.");
+        }
+        List<Application> applications =
+                applicationRepository.findByCandidateIdOrderByAppliedAtDesc(candidate.id());
+
+        // Load all the jobs in ONE query instead of one query per application.
+        Set<Integer> jobIds = applications.stream()
+                .map(Application::getJobId)
+                .collect(Collectors.toSet());
+        Map<Integer, Job> jobsById = new HashMap<>();
+        for (Job job : jobRepository.findAllById(jobIds)) {
+            jobsById.put(job.getId(), job);
+        }
+
+        List<MyApplicationResponse> result = new ArrayList<>();
+        for (Application app : applications) {
+            Job job = jobsById.get(app.getJobId());
+            result.add(new MyApplicationResponse(
+                    app.getId(),
+                    app.getJobId(),
+                    job == null ? null : job.getTitle(),
+                    job == null ? null : job.getStatus(),
+                    app.getStage(),
+                    app.getAppliedAt()));
+        }
+        return result;
+    }
+
+    /** Only the recruiter who owns the job may see who applied. */
+    public List<ApplicationResponse> getRankedCandidatesForJob(Integer jobId, AuthUser recruiter) {
+        if (!ownsJob(jobId, recruiter)) {
+            throw ApiException.notFound("Job not found.");
+        }
         List<Application> applications =
                 applicationRepository.findByJobIdOrderByMatchScoreDescAppliedAtAsc(jobId);
 
@@ -148,9 +193,14 @@ public class ApplicationService {
         return result;
     }
 
-    /** Full path of a resume, only if it really sits inside the uploads folder. */
-    public Path getResumePath(Integer applicationId) {
+    /**
+     * Full path of a resume, only if this user may see it and it really sits inside the uploads folder.
+     * Allowed: the candidate who applied, or the recruiter who owns the job.
+     */
+    public Path getResumePath(Integer applicationId, AuthUser user) {
         Application app = applicationRepository.findById(applicationId)
+                .filter(found -> canView(found, user))
+                // Someone else's application looks exactly like one that does not exist (404).
                 .orElseThrow(() -> ApiException.notFound("Application not found."));
         Path path = uploadDir.resolve(app.getResumeFilePath()).normalize();
         if (!path.startsWith(uploadDir) || !Files.isRegularFile(path)) {
@@ -160,6 +210,30 @@ public class ApplicationService {
     }
 
     // ---------------------------------------------------------------- helpers
+    /** The candidate who applied, or the recruiter who owns the job. Nobody else. */
+    private boolean canView(Application app, AuthUser user) {
+        if (user == null) {
+            return false;
+        }
+        if (user.isCandidate()) {
+            return app.getCandidateId().equals(user.id());
+        }
+        if (user.isRecruiter()) {
+            return ownsJob(app.getJobId(), user);
+        }
+        return false;
+    }
+
+    /** True only for a logged-in recruiter who created this job. */
+    private boolean ownsJob(Integer jobId, AuthUser recruiter) {
+        if (jobId == null || recruiter == null || !recruiter.isRecruiter()) {
+            return false;
+        }
+        return jobRepository.findById(jobId)
+                .map(job -> job.getRecruiterId().equals(recruiter.id()))
+                .orElse(false);
+    }
+
     private static void requirePdf(MultipartFile file) throws IOException {
         if (file == null || file.isEmpty()) {
             throw ApiException.badRequest("Resume file is required.");

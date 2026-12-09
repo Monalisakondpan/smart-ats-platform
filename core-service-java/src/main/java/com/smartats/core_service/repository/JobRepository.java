@@ -6,4 +6,6 @@ import java.util.List;
 
 public interface JobRepository extends JpaRepository<Job, Integer> {
     List<Job> findByStatus(String status);
+
+    List<Job> findByRecruiterIdAndStatus(Integer recruiterId, String status);
 }

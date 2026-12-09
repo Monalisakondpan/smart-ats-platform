@@ -23,7 +23,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<Map<String, String>> handleTooBig(MaxUploadSizeExceededException ex) {
-        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(Map.of("error", "Resume is larger than 10MB."));
+        // 413. CONTENT_TOO_LARGE is the current name (PAYLOAD_TOO_LARGE is deprecated since Spring 7).
+        return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE).body(Map.of("error", "Resume is larger than 10MB."));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

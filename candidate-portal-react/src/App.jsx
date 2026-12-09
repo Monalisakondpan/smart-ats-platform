@@ -1,28 +1,111 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { api } from './api';
+import AuthPanel from './AuthPanel';
+import MyApplications from './MyApplications';
 import './App.css';
 
+const MAX_RESUME_BYTES = 10 * 1024 * 1024; // matches Spring 10MB limit
+
+// After applying, the resume is scored a moment later. Check again every 2s, at most 5 times.
+const REFRESH_EVERY_MS = 2000;
+const MAX_REFRESHES = 5;
+
 function App() {
+  // undefined = still checking the login cookie | null = logged out | object = logged in
+  const [user, setUser] = useState(undefined);
   const [jobs, setJobs] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
-  const [candidateId, setCandidateId] = useState('2');
+  const [myApps, setMyApps] = useState([]);
   const [resumeFile, setResumeFile] = useState(null);
   const [statusMsg, setStatusMsg] = useState({ type: '', text: '' });
   const [submitting, setSubmitting] = useState(false);
 
-  const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8080/api';
-  const MAX_RESUME_BYTES = 10 * 1024 * 1024; // matches Spring 10MB limit
+  // The pending auto-refresh timer. A ref, not state: changing it must not redraw the page.
+  const refreshTimer = useRef(null);
 
+  const isCandidate = user?.role === 'CANDIDATE';
+
+  const stopAutoRefresh = () => {
+    clearTimeout(refreshTimer.current);
+    refreshTimer.current = null;
+  };
+
+  // Leaving the page: never leave a timer running in the background.
+  useEffect(() => stopAutoRefresh, []);
+
+  // The login expired or the server restarted: go back to the login form, keep the job list.
+  const sessionEnded = () => {
+    stopAutoRefresh();
+    setUser(null);
+    setMyApps([]);
+    setStatusMsg({ type: 'error', text: 'Your session has ended. Please log in again.' });
+  };
+
+  /** Reloads my applications. Returns the new list, or null if it failed. */
+  const loadMyApps = async () => {
+    try {
+      const data = await api('/applications/mine');
+      setMyApps(data);
+      return data;
+    } catch (err) {
+      if (err.status === 401) sessionEnded();
+      else setStatusMsg({ type: 'error', text: err.message });
+      return null;
+    }
+  };
+
+  // Keeps reloading until this application leaves APPLIED (the scorer moved it on),
+  // or we have tried MAX_REFRESHES times. A resume with no readable text stays APPLIED,
+  // so the limit guarantees this always stops.
+  function refreshUntilReviewed(applicationId, triesLeft = MAX_REFRESHES) {
+    stopAutoRefresh();
+    refreshTimer.current = setTimeout(async () => {
+      refreshTimer.current = null;
+      const data = await loadMyApps();
+      const app = data?.find((a) => a.id === applicationId);
+      if (app?.stage === 'APPLIED' && triesLeft > 1) {
+        refreshUntilReviewed(applicationId, triesLeft - 1);
+      }
+    }, REFRESH_EVERY_MS);
+  }
+
+  // Called whenever someone becomes logged in (page load with a valid cookie, or the login form).
+  const startSession = (loggedInUser) => {
+    setUser(loggedInUser);
+    if (loggedInUser.role === 'CANDIDATE') loadMyApps();
+  };
+
+  // On page load: the public job board, and "am I already logged in?" (the cookie may still be valid)
   useEffect(() => {
-    fetch(`${apiBase}/jobs`)
-      .then((res) => res.json())
+    api('/jobs')
       .then((data) => {
         setJobs(data);
         if (data.length > 0) setSelectedJob(data[0]);
       })
-      .catch(() =>
-        setStatusMsg({ type: 'error', text: 'Could not connect to Java Core Service (port 8080).' })
-      );
+      .catch((err) => setStatusMsg({ type: 'error', text: err.message }));
+
+    api('/auth/me')
+      .then(startSession)
+      .catch(() => setUser(null)); // 401 = not logged in, that is fine
   }, []);
+
+  const handleLoggedIn = (loggedInUser) => {
+    setStatusMsg({ type: '', text: '' });
+    startSession(loggedInUser);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api('/auth/logout', { method: 'POST' });
+    } catch {
+      // Even if the server is unreachable, forget the user on this screen.
+    }
+    stopAutoRefresh();
+    setUser(null);
+    setMyApps([]);
+    setResumeFile(null);
+    setStatusMsg({ type: 'success', text: 'You have been logged out.' });
+  };
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0] ?? null;
@@ -58,34 +141,88 @@ function App() {
     setSubmitting(true);
     setStatusMsg({ type: '', text: '' });
 
+    // No candidate id here: the server takes it from the login cookie.
     const formData = new FormData();
     formData.append('jobId', selectedJob.id);
-    formData.append('candidateId', candidateId);
     formData.append('resume', resumeFile);
 
     try {
-      const response = await fetch(`${apiBase}/applications`, {
-        method: 'POST',
-        body: formData,
+      const result = await api('/applications', { method: 'POST', body: formData });
+      setStatusMsg({
+        type: 'success',
+        text: `Application #${result.id} submitted! The recruiter will review it shortly.`,
       });
-      const result = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        setStatusMsg({ type: 'error', text: result.error || 'Application failed.' });
-      } else {
-        setStatusMsg({
-          type: 'success',
-          text: `Application #${result.id} submitted! Your resume is being scored. The recruiter will see it shortly.`,
-        });
-        setResumeFile(null);
-        form.reset();
-      }
-    } catch {
-      setStatusMsg({ type: 'error', text: 'Network error submitting application.' });
+      setResumeFile(null);
+      form.reset();
+      await loadMyApps(); // shows it straight away as "Applied"
+      refreshUntilReviewed(result.id); // then switches to "Under review" once scored
+    } catch (err) {
+      if (err.status === 401) sessionEnded();
+      else setStatusMsg({ type: 'error', text: err.message });
     } finally {
       setSubmitting(false);
     }
   };
+
+  const alreadyApplied = selectedJob && myApps.some((a) => a.jobId === selectedJob.id);
+
+  // ---------------------------------------------------------------- right-hand column
+  let rightColumn;
+  if (user === undefined) {
+    rightColumn = (
+      <section className="card">
+        <p className="muted">Checking your login…</p>
+      </section>
+    );
+  } else if (user === null) {
+    rightColumn = <AuthPanel onLoggedIn={handleLoggedIn} />;
+  } else if (!isCandidate) {
+    rightColumn = (
+      <section className="card">
+        <h2>Recruiter account</h2>
+        <p className="muted">
+          This portal is for candidates. Please use the Recruiter Dashboard to manage your jobs.
+        </p>
+      </section>
+    );
+  } else {
+    rightColumn = (
+      <>
+        <section className="card">
+          <h2>Apply for Selected Role</h2>
+          {!selectedJob ? (
+            <p className="muted">Select a job on the left to apply.</p>
+          ) : alreadyApplied ? (
+            <div className="selected-banner">
+              You have already applied for <strong>{selectedJob.title}</strong>. See its status
+              below.
+            </div>
+          ) : (
+            <form onSubmit={handleApply} className="apply-form">
+              <div className="selected-banner">
+                Applying for: <strong>{selectedJob.title}</strong> (Job #{selectedJob.id})
+              </div>
+
+              <label>
+                Upload Resume (PDF only, max 10MB)
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  onChange={handleFileChange}
+                  required
+                />
+              </label>
+
+              <button type="submit" className="submit-btn" disabled={submitting}>
+                {submitting ? 'Uploading…' : 'Submit Application'}
+              </button>
+            </form>
+          )}
+        </section>
+        <MyApplications applications={myApps} />
+      </>
+    );
+  }
 
   return (
     <div className="portal-container">
@@ -94,15 +231,29 @@ function App() {
           <h1>Smart ATS — Candidate Career Portal</h1>
           <p>Browse open engineering roles and upload your PDF resume for instant skill matching</p>
         </div>
-        <span className="portal-badge">Candidate View</span>
+        {user ? (
+          <div className="user-box">
+            <span className="portal-badge">{user.fullName}</span>
+            <button type="button" className="logout-btn" onClick={handleLogout}>
+              Log out
+            </button>
+          </div>
+        ) : (
+          <span className="portal-badge">Candidate View</span>
+        )}
       </header>
 
       {statusMsg.text && (
-        <div className={`banner ${statusMsg.type}`}>{statusMsg.text}</div>
+        <div
+          className={`banner ${statusMsg.type}`}
+          role={statusMsg.type === 'error' ? 'alert' : 'status'}
+        >
+          {statusMsg.text}
+        </div>
       )}
 
       <div className="portal-grid">
-        {/* Left: Open Jobs List */}
+        {/* Left: Open Jobs List (public, no login needed) */}
         <section className="card">
           <h2>Open Positions ({jobs.length})</h2>
           {jobs.length === 0 ? (
@@ -133,44 +284,8 @@ function App() {
           )}
         </section>
 
-        {/* Right: Application & PDF Upload Form */}
-        <section className="card">
-          <h2>Apply for Selected Role</h2>
-          {selectedJob ? (
-            <form onSubmit={handleApply} className="apply-form">
-              <div className="selected-banner">
-                Applying for: <strong>{selectedJob.title}</strong> (Job #{selectedJob.id})
-              </div>
-
-              <label>
-                Candidate User ID
-                <input
-                  type="number"
-                  min="1"
-                  value={candidateId}
-                  onChange={(e) => setCandidateId(e.target.value)}
-                  required
-                />
-              </label>
-
-              <label>
-                Upload Resume (PDF only)
-                <input
-                  type="file"
-                  accept=".pdf,application/pdf"
-                  onChange={handleFileChange}
-                  required
-                />
-              </label>
-
-              <button type="submit" className="submit-btn" disabled={submitting}>
-                {submitting ? 'Uploading & Queuing...' : 'Submit Application'}
-              </button>
-            </form>
-          ) : (
-            <p className="muted">Select a job on the left to apply.</p>
-          )}
-        </section>
+        {/* Right: login form, or apply form + my applications */}
+        <div className="right-stack">{rightColumn}</div>
       </div>
     </div>
   );

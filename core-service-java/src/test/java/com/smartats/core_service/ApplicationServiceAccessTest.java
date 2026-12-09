@@ -1,0 +1,280 @@
+package com.smartats.core_service;
+
+import com.smartats.core_service.dto.ApplicationResponse;
+import com.smartats.core_service.dto.MyApplicationResponse;
+import com.smartats.core_service.exception.ApiException;
+import com.smartats.core_service.model.Application;
+import com.smartats.core_service.model.Job;
+import com.smartats.core_service.model.User;
+import com.smartats.core_service.repository.ApplicationRepository;
+import com.smartats.core_service.repository.JobRepository;
+import com.smartats.core_service.repository.UserRepository;
+import com.smartats.core_service.security.AuthUser;
+import com.smartats.core_service.service.ApplicationService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockMultipartFile;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * WHO may do WHAT with applications (fixes 1-4 of Phase 1).
+ * If anyone removes an ownership check, one of these fails.
+ *
+ * The cast:
+ *   Priya  (recruiter #1) owns job #10
+ *   Arjun  (recruiter #6) owns nothing here
+ *   Rahul  (candidate #2) applied to job #10 -> application #100
+ *   Neha   (candidate #3) applied to nothing
+ */
+class ApplicationServiceAccessTest {
+
+    static final AuthUser PRIYA = new AuthUser(1, "Priya Sharma", "recruiter@smartats.com", "RECRUITER");
+    static final AuthUser ARJUN = new AuthUser(6, "Arjun Mehta", "recruiter2@smartats.com", "RECRUITER");
+    static final AuthUser RAHUL = new AuthUser(2, "Rahul Verma", "rahul@example.com", "CANDIDATE");
+    static final AuthUser NEHA = new AuthUser(3, "Neha", "neha@example.com", "CANDIDATE");
+
+    @TempDir
+    Path uploads;
+
+    ApplicationRepository applications;
+    JobRepository jobs;
+    UserRepository users;
+    RabbitTemplate rabbit;
+    ApplicationService service;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        applications = mock(ApplicationRepository.class);
+        jobs = mock(JobRepository.class);
+        users = mock(UserRepository.class);
+        rabbit = mock(RabbitTemplate.class);
+        service = new ApplicationService(applications, jobs, users, rabbit, uploads.toString());
+
+        Job job = new Job();
+        job.setId(10);
+        job.setRecruiterId(PRIYA.id());
+        job.setTitle("Backend Software Engineer");
+        job.setStatus("OPEN");
+        when(jobs.findById(10)).thenReturn(Optional.of(job));
+        when(jobs.findAllById(any())).thenReturn(List.of(job));
+
+        Application rahulsApp = new Application();
+        rahulsApp.setId(100);
+        rahulsApp.setJobId(10);
+        rahulsApp.setCandidateId(RAHUL.id());
+        rahulsApp.setResumeFilePath("rahul.pdf");
+        rahulsApp.setStage("SCREENING");
+        when(applications.findById(100)).thenReturn(Optional.of(rahulsApp));
+        when(applications.findByJobIdOrderByMatchScoreDescAppliedAtAsc(10)).thenReturn(List.of(rahulsApp));
+        when(applications.findByCandidateIdOrderByAppliedAtDesc(RAHUL.id())).thenReturn(List.of(rahulsApp));
+        when(applications.save(any(Application.class))).thenAnswer(call -> {
+            Application saved = call.getArgument(0);
+            if (saved.getId() == null) saved.setId(101);
+            return saved;
+        });
+        Files.writeString(uploads.resolve("rahul.pdf"), "%PDF-1.4 test");
+
+        // User has no setId() (the database assigns ids), so a mock plays a saved user.
+        User rahul = mock(User.class);
+        when(rahul.getId()).thenReturn(RAHUL.id());
+        when(rahul.getFullName()).thenReturn(RAHUL.fullName());
+        when(rahul.getEmail()).thenReturn(RAHUL.email());
+        when(rahul.getRole()).thenReturn("CANDIDATE");
+        when(users.findById(RAHUL.id())).thenReturn(Optional.of(rahul));
+        when(users.findAllById(any())).thenReturn(List.of(rahul));
+    }
+
+    /** Asserts a 404, the answer for "not yours" AND "does not exist", so nobody can probe ids. */
+    static void assertNotFound(Executable call) {
+        ApiException e = assertThrows(ApiException.class, call);
+        assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+    }
+
+    static void assertForbidden(Executable call) {
+        ApiException e = assertThrows(ApiException.class, call);
+        assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+
+    // ------------------------------------------------------------ fix 1: resume download
+    @Nested
+    class ResumeDownload {
+
+        @Test
+        void theCandidateWhoAppliedCanOpenIt() {
+            assertEquals(uploads.resolve("rahul.pdf").toAbsolutePath().normalize(),
+                    service.getResumePath(100, RAHUL));
+        }
+
+        @Test
+        void theRecruiterWhoOwnsTheJobCanOpenIt() {
+            assertEquals(uploads.resolve("rahul.pdf").toAbsolutePath().normalize(),
+                    service.getResumePath(100, PRIYA));
+        }
+
+        @Test
+        void anotherCandidateCannot() {
+            assertNotFound(() -> service.getResumePath(100, NEHA));
+        }
+
+        @Test
+        void anotherRecruiterCannot() {
+            assertNotFound(() -> service.getResumePath(100, ARJUN));
+        }
+
+        @Test
+        void nobodyLoggedInCannot() {
+            assertNotFound(() -> service.getResumePath(100, null));
+        }
+
+        @Test
+        void notYoursLooksExactlyLikeDoesNotExist() {
+            ApiException notYours = assertThrows(ApiException.class, () -> service.getResumePath(100, NEHA));
+            ApiException missing = assertThrows(ApiException.class, () -> service.getResumePath(999, NEHA));
+            assertEquals(missing.getStatus(), notYours.getStatus());
+            assertEquals(missing.getMessage(), notYours.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------------ fix 2: applying
+    @Nested
+    class Applying {
+
+        final MockMultipartFile pdf =
+                new MockMultipartFile("resume", "cv.pdf", "application/pdf", "%PDF-1.4 resume".getBytes());
+
+        @Test
+        void theApplicationIsAlwaysSavedAsTheLoggedInCandidate() throws Exception {
+            when(users.findById(NEHA.id())).thenReturn(Optional.of(candidateUser()));
+
+            service.submitApplication(10, NEHA, pdf);
+
+            ArgumentCaptor<Application> saved = ArgumentCaptor.forClass(Application.class);
+            verify(applications).save(saved.capture());
+            assertEquals(NEHA.id(), saved.getValue().getCandidateId());
+            verify(rabbit).convertAndSend(anyString(), any(Object.class)); // sent for scoring
+        }
+
+        @Test
+        void aRecruiterCannotApply() {
+            assertForbidden(() -> service.submitApplication(10, PRIYA, pdf));
+            verify(applications, never()).save(any());
+        }
+
+        @Test
+        void nobodyLoggedInCannotApply() {
+            assertForbidden(() -> service.submitApplication(10, null, pdf));
+            verify(applications, never()).save(any());
+        }
+
+        @Test
+        void aFileThatIsNotAPdfIsRejectedAndNothingIsStored() throws Exception {
+            when(users.findById(NEHA.id())).thenReturn(Optional.of(candidateUser()));
+            MockMultipartFile fake = new MockMultipartFile("resume", "cv.pdf", "application/pdf", "hello".getBytes());
+
+            ApiException e = assertThrows(ApiException.class, () -> service.submitApplication(10, NEHA, fake));
+            assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+            verify(applications, never()).save(any());
+            try (var files = Files.list(uploads)) {
+                assertEquals(1, files.count()); // only rahul.pdf from setUp
+            }
+        }
+
+        private User candidateUser() {
+            User u = new User();
+            u.setFullName(NEHA.fullName());
+            u.setEmail(NEHA.email());
+            u.setRole("CANDIDATE");
+            return u;
+        }
+    }
+
+    // ------------------------------------------------------------ fix 3: recruiter ownership
+    @Nested
+    class RecruiterOwnership {
+
+        @Test
+        void theOwnerSeesTheCandidates() {
+            List<ApplicationResponse> list = service.getRankedCandidatesForJob(10, PRIYA);
+            assertEquals(1, list.size());
+            assertEquals("Rahul Verma", list.get(0).candidateName());
+        }
+
+        @Test
+        void anotherRecruiterGets404AndNoDataIsEvenLoaded() {
+            assertNotFound(() -> service.getRankedCandidatesForJob(10, ARJUN));
+            verify(applications, never()).findByJobIdOrderByMatchScoreDescAppliedAtAsc(anyInt());
+        }
+
+        @Test
+        void aCandidateWhoseIdEqualsTheRecruiterIdIsStillNotTheOwner() {
+            // Candidate #1 has the same number as Priya (#1). The role check must stop this.
+            AuthUser candidateOne = new AuthUser(1, "Lookalike", "l@example.com", "CANDIDATE");
+            assertNotFound(() -> service.getRankedCandidatesForJob(10, candidateOne));
+        }
+
+        @Test
+        void theOwnerCanMoveAStage() {
+            ApplicationResponse moved = service.updateStage(100, "INTERVIEW", PRIYA);
+            assertEquals("INTERVIEW", moved.stage());
+        }
+
+        @Test
+        void anotherRecruiterCannotMoveAStageAndNothingIsSaved() {
+            assertNotFound(() -> service.updateStage(100, "REJECTED", ARJUN));
+            verify(applications, never()).save(any());
+        }
+
+        @Test
+        void theOwnerStillCannotSkipStages() {
+            ApiException e = assertThrows(ApiException.class, () -> service.updateStage(100, "OFFER", PRIYA));
+            assertEquals(HttpStatus.BAD_REQUEST, e.getStatus()); // SCREENING -> OFFER skips INTERVIEW
+        }
+    }
+
+    // ------------------------------------------------------------ fix 4: my applications
+    @Nested
+    class MyApplications {
+
+        @Test
+        void aCandidateGetsOnlyTheirOwnWithTheJobTitle() {
+            List<MyApplicationResponse> mine = service.getMyApplications(RAHUL);
+
+            verify(applications).findByCandidateIdOrderByAppliedAtDesc(eq(RAHUL.id()));
+            assertEquals(1, mine.size());
+            assertEquals("Backend Software Engineer", mine.get(0).jobTitle());
+            assertEquals("SCREENING", mine.get(0).stage());
+        }
+
+        @Test
+        void anotherCandidateSeesNothingOfRahuls() {
+            assertEquals(List.of(), service.getMyApplications(NEHA));
+            verify(applications, never()).findByCandidateIdOrderByAppliedAtDesc(RAHUL.id());
+        }
+
+        @Test
+        void aRecruiterHasNoApplications() {
+            assertForbidden(() -> service.getMyApplications(PRIYA));
+        }
+    }
+}
