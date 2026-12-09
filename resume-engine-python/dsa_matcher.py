@@ -1,7 +1,6 @@
 import heapq
 import re
 from functools import lru_cache
-from typing import Dict, List, Tuple
 
 # ---------------------------------------------------------------- text cleaning
 # Characters turned into spaces. We KEEP: letters, digits, + # . ; '  (c++, c#, node.js, sentence ends)
@@ -18,7 +17,7 @@ def normalize(text: str) -> str:
 # ---------------------------------------------------------------- skill names
 # Every name in one group means the same skill. Written in normalized form
 # (lowercase, no dashes/slashes).
-_ALIAS_GROUPS: List[List[str]] = [
+_ALIAS_GROUPS: list[list[str]] = [
     ["postgresql", "postgres", "postgre sql"],
     ["mysql", "my sql"],
     ["mongodb", "mongo db", "mongo"],
@@ -48,25 +47,25 @@ _ALIAS_GROUPS: List[List[str]] = [
 ]
 
 # Skill names that are also common English words. Only these longer forms count.
-_STRICT_ONLY: Dict[str, List[str]] = {
+_STRICT_ONLY: dict[str, list[str]] = {
     "go": ["golang", "go lang"],
     "r": ["r programming", "r language", "rstudio"],
 }
 
-_ALIAS_LOOKUP: Dict[str, Tuple[str, ...]] = {}
+_ALIAS_LOOKUP: dict[str, tuple[str, ...]] = {}
 for _group in _ALIAS_GROUPS:
     for _name in _group:
         _ALIAS_LOOKUP[_name] = tuple(_group)
 
 
-def _names_for(skill_normalized: str) -> Tuple[str, ...]:
+def _names_for(skill_normalized: str) -> tuple[str, ...]:
     if skill_normalized in _STRICT_ONLY:
         return tuple(_STRICT_ONLY[skill_normalized])
     return _ALIAS_LOOKUP.get(skill_normalized, (skill_normalized,))
 
 
 @lru_cache(maxsize=512)
-def _pattern_for(names: Tuple[str, ...]) -> "re.Pattern[str]":
+def _pattern_for(names: tuple[str, ...]) -> "re.Pattern[str]":
     parts = []
     for name in names:
         # spaces inside a name may be any whitespace, so "spring boot" survives line wraps
@@ -98,9 +97,9 @@ def _mentioned(text: str, skill_normalized: str) -> bool:
 
 
 # ---------------------------------------------------------------- scoring
-def calculate_match_score(required_skills: List[str], resume_text: str) -> Tuple[float, List[str]]:
+def calculate_match_score(required_skills: list[str], resume_text: str) -> tuple[float, list[str]]:
     """Returns (score 0-100, matched skills written the way the job wrote them)."""
-    unique: Dict[str, str] = {}
+    unique: dict[str, str] = {}
     for skill in required_skills or []:
         cleaned = (skill or "").strip()
         key = normalize(cleaned)
@@ -119,12 +118,12 @@ class CandidateRanking:
     """Keeps the best score per application, per job. One entry per application (no duplicates)."""
 
     def __init__(self) -> None:
-        self._entries: Dict[int, Tuple[float, str]] = {}
+        self._entries: dict[int, tuple[float, str]] = {}
 
     def push(self, match_score: float, application_id: int, resume_name: str) -> None:
         self._entries[application_id] = (float(match_score), resume_name)
 
-    def get_top_k(self, k: int = 5) -> List[Dict]:
+    def get_top_k(self, k: int = 5) -> list[dict]:
         # highest score first; on a tie the earlier application (lower id) wins
         top = heapq.nlargest(k, self._entries.items(), key=lambda item: (item[1][0], -item[0]))
         return [

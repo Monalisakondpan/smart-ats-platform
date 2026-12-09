@@ -1,4 +1,15 @@
+# ---------------------------------------------------------------------------
+# The whole Smart ATS platform with one command:
+#     docker compose up -d --build
+# Then open:
+#     http://localhost:5173   candidate portal (React)
+#     http://localhost:4200   recruiter dashboard (Angular)
+# Stop:  docker compose down        (keeps the data)
+#
+# DEV SETUP: the passwords below are for local development only.
+# ---------------------------------------------------------------------------
 services:
+  # ---------------------------------------------------------------- data
   postgres:
     image: postgres:17-alpine
     container_name: ats-postgres
@@ -7,10 +18,16 @@ services:
       POSTGRES_USER: ats_admin
       POSTGRES_PASSWORD: ats_password123
     ports:
-      - "5433:5432"
+      - "5433:5432" # also reachable from your PC, for running a service outside Docker
     volumes:
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
       - postgres_data:/var/lib/postgresql/data
+    healthcheck: # "healthy" = really accepting connections, not just "process started"
+      test: ["CMD-SHELL", "pg_isready -U ats_admin -d smart_ats_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
     networks:
       - ats-network
 
@@ -22,12 +39,86 @@ services:
       RABBITMQ_DEFAULT_PASS: ats_password123
     ports:
       - "5672:5672"
-      - "15672:15672"
+      - "15672:15672" # RabbitMQ admin page: http://localhost:15672
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    networks:
+      - ats-network
+
+  # ---------------------------------------------------------------- backend
+  core-service:
+    build: ./core-service-java
+    image: smart-ats/core-service
+    container_name: ats-core-service
+    environment:
+      DB_HOST: postgres # containers find each other by service name
+      DB_PORT: "5432" # the port INSIDE the network (5433 is only for your PC)
+      MQ_HOST: rabbitmq
+      # Optional: put JWT_SECRET=... (32+ characters) in a .env file next to this one,
+      # so logins survive a restart. Empty = a random key on every start.
+      JWT_SECRET: ${JWT_SECRET:-}
+    ports:
+      - "8080:8080" # the browser calls the API here
+    volumes:
+      - resume_uploads:/app/uploads # Java WRITES resumes
+    depends_on: # wait until the database and queue are really ready
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ats-network
+
+  resume-engine:
+    build: ./resume-engine-python
+    image: smart-ats/resume-engine
+    container_name: ats-resume-engine
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      MQ_HOST: rabbitmq
+    # NO "ports:" on purpose. Only other containers can reach it; the browser never needs it.
+    # This keeps its unauthenticated /api/rankings endpoint off the outside network.
+    volumes:
+      - resume_uploads:/app/uploads:ro # Python only READS resumes (read-only = least privilege)
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ats-network
+
+  # ---------------------------------------------------------------- web UIs
+  candidate-portal:
+    build: ./candidate-portal-react
+    image: smart-ats/candidate-portal
+    container_name: ats-candidate-portal
+    ports:
+      - "5173:8080" # same address as the dev server, so CORS settings stay the same
+    restart: unless-stopped
+    networks:
+      - ats-network
+
+  hr-dashboard:
+    build: ./hr-dashboard-angular
+    image: smart-ats/hr-dashboard
+    container_name: ats-hr-dashboard
+    ports:
+      - "4200:8080"
+    restart: unless-stopped
     networks:
       - ats-network
 
 volumes:
   postgres_data:
+  resume_uploads: # shared by Java (writes) and Python (reads)
 
 networks:
   ats-network:

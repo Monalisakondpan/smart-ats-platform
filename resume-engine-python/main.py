@@ -5,7 +5,6 @@ import threading
 import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import Dict
 
 import pika
 import psycopg2
@@ -44,7 +43,7 @@ MAX_RETRIES = 5
 
 # In-memory ranking per job. Guarded by a lock: worker thread writes, API thread reads.
 # The database is the source of truth; this is rebuilt from it on startup.
-job_rankings: Dict[int, CandidateRanking] = {}
+job_rankings: dict[int, CandidateRanking] = {}
 rankings_lock = threading.Lock()
 
 
@@ -60,9 +59,9 @@ def db_cursor():
         host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASSWORD
     )
     try:
-        with conn:  # commit / rollback
-            with conn.cursor() as cur:
-                yield cur
+        # "with conn" = commit on success / rollback on error; the cursor closes itself
+        with conn, conn.cursor() as cur:
+            yield cur
     finally:
         conn.close()
 

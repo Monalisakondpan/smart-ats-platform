@@ -1,0 +1,9 @@
+# Not sent to Docker when building: smaller, faster builds, and no local junk in the image.
+target/
+.mvn/
+mvnw
+mvnw.cmd
+.idea/
+.vscode/
+*.iml
+*.log

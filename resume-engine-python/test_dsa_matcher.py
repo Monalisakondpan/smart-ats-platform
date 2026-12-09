@@ -9,7 +9,8 @@ def score(text, req=REQ):
 
 
 def test_honest_resume():
-    assert calculate_match_score(REQ, "Built services in Java and Spring Boot with PostgreSQL, deployed using Docker.") == (100.0, ALL)
+    text = "Built services in Java and Spring Boot with PostgreSQL, deployed using Docker."
+    assert calculate_match_score(REQ, text) == (100.0, ALL)
 
 
 def test_line_wrap_in_pdf():

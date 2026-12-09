@@ -90,7 +90,9 @@ class ApplicationServiceAccessTest {
         when(applications.findByCandidateIdOrderByAppliedAtDesc(RAHUL.id())).thenReturn(List.of(rahulsApp));
         when(applications.save(any(Application.class))).thenAnswer(call -> {
             Application saved = call.getArgument(0);
-            if (saved.getId() == null) saved.setId(101);
+            if (saved.getId() == null) {
+                saved.setId(101);
+            }
             return saved;
         });
         Files.writeString(uploads.resolve("rahul.pdf"), "%PDF-1.4 test");
