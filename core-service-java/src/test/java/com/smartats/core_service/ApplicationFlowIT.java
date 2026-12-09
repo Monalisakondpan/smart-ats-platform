@@ -1,0 +1,359 @@
+package com.smartats.core_service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.smartats.core_service.config.RabbitMQConfig;
+import com.smartats.core_service.security.AuthCookies;
+import com.smartats.core_service.service.AuthService;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.Test;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
+import org.testcontainers.utility.MountableFile;
+
+/**
+ * Integration tests: the whole Java service against a REAL Postgres and a REAL RabbitMQ.
+ *
+ * <p>Unit tests fake the database, so they cannot catch a wrong SQL query, a column that
+ * does not match, or a database rule. Here Testcontainers starts both in Docker, Postgres
+ * runs the same database/init.sql as production, the app starts on a random port, and
+ * the tests call it over HTTP exactly like a browser: login cookie, CSRF header and all.
+ * Everything is thrown away afterwards.
+ *
+ * <p>Seed data from init.sql: Priya (recruiter, id 1) owns job 1; password ChangeMe123!.
+ * Every test makes its own new candidates, so the tests do not depend on each other's order.
+ */
+@SuppressWarnings("resource") // the @Testcontainers extension stops and closes the containers
+@Testcontainers
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class ApplicationFlowIT {
+
+    private static final String SEED_PASSWORD = "ChangeMe123!";
+    private static final String PRIYA = "recruiter@smartats.com";
+    private static final int PRIYAS_JOB = 1;
+    private static final byte[] PDF = "%PDF-1.4\n% test resume\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+            .withDatabaseName("smart_ats_db")
+            .withCopyFileToContainer(MountableFile.forHostPath("../database/init.sql"),
+                    "/docker-entrypoint-initdb.d/init.sql");
+
+    @Container
+    @ServiceConnection
+    static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:3-alpine");
+
+    private static final Path UPLOADS = createUploadDir();
+
+    @DynamicPropertySource
+    static void uploadDir(DynamicPropertyRegistry registry) {
+        registry.add("app.upload-dir", UPLOADS::toString);
+    }
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private RabbitTemplate rabbit;
+
+    @Autowired
+    private AuthService authService;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    // ---------------------------------------------------------------- login
+
+    @Test
+    void seedRecruiterLogsInWithThePasswordPostgresHashed() throws Exception {
+        // init.sql hashes with pgcrypto; Spring checks with BCryptPasswordEncoder. They must agree.
+        Session priya = login(PRIYA, SEED_PASSWORD);
+
+        HttpResponse<String> me = priya.get("/api/auth/me");
+        assertThat(me.statusCode()).isEqualTo(200);
+        assertThat(me.body()).contains("\"role\":\"RECRUITER\"");
+    }
+
+    @Test
+    void wrongPasswordIsRefused() throws Exception {
+        HttpResponse<String> res = send(postJson("/api/auth/login",
+                "{\"email\":\"" + PRIYA + "\",\"password\":\"WrongPassword1\"}", null));
+        assertThat(res.statusCode()).isEqualTo(401);
+        assertThat(res.headers().firstValue("Set-Cookie")).isEmpty();
+    }
+
+    @Test
+    void logoutTellsTheBrowserToDeleteTheCookie() throws Exception {
+        Session candidate = newCandidate();
+        HttpResponse<String> res = candidate.post("/api/auth/logout", "");
+        assertThat(res.statusCode()).isEqualTo(204);
+        assertThat(res.headers().firstValue("Set-Cookie")).hasValueSatisfying(
+                cookie -> assertThat(cookie).startsWith(AuthCookies.NAME + "=").contains("Max-Age=0"));
+    }
+
+    @Test
+    void anonymousCallersGet401() throws Exception {
+        assertThat(send(get("/api/applications/mine", null)).statusCode()).isEqualTo(401);
+        assertThat(send(get("/api/jobs/mine", null)).statusCode()).isEqualTo(401);
+    }
+
+    // --------------------------------------------------------- database rules
+
+    @Test
+    void emailIsUniqueIgnoringCaseInTheApiAndInTheDatabaseItself() throws Exception {
+        String email = unique("Case") + "@Example.com";
+        assertThat(register("Case One", email).statusCode()).isEqualTo(201);
+        assertThat(register("Case Two", email.toUpperCase()).statusCode()).isEqualTo(409);
+
+        // Even code that skips the Java check cannot insert it. Java stores emails lowercased, so the
+        // UPPERCASE form passes the plain UNIQUE rule: only the lower(email) index can refuse it.
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO users (full_name, email, password_hash, role) VALUES (?, ?, ?, ?)",
+                "Sneaky", email.toUpperCase(), "x", "CANDIDATE"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void changesWithoutTheCsrfHeaderAreRefused() throws Exception {
+        Session candidate = newCandidate();
+        HttpRequest noHeader = HttpRequest.newBuilder(url("/api/auth/logout"))
+                .header("Cookie", candidate.cookie())
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build();
+        assertThat(send(noHeader).statusCode()).isEqualTo(403);
+    }
+
+    // ------------------------------------------------------ the main journey
+
+    @Test
+    void candidateAppliesAndOnlyTheOwningRecruiterCanSeeAndMoveIt() throws Exception {
+        Session candidate = newCandidate();
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        Session otherRecruiter = newRecruiter();
+
+        // 1. Apply. A forged candidateId in the form is ignored: the login decides who applies.
+        HttpResponse<String> applied = candidate.apply(PRIYAS_JOB, PDF, Map.of("candidateId", "1"));
+        assertThat(applied.statusCode()).isEqualTo(201);
+        int appId = idOf(applied.body());
+
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT candidate_id, stage, parse_status, resume_file_path FROM applications WHERE id = ?", appId);
+        assertThat(row.get("candidate_id")).isEqualTo(candidate.userId());
+        assertThat(row.get("stage")).isEqualTo("APPLIED");
+        assertThat(row.get("parse_status")).isEqualTo("PENDING");
+        assertThat(UPLOADS.resolve((String) row.get("resume_file_path"))).exists().hasBinaryContent(PDF);
+
+        // 2. A scoring job for Python is waiting on the real queue.
+        assertThat(queuedApplicationIds()).contains(appId);
+
+        // 3. Applying twice to the same job is refused.
+        assertThat(candidate.apply(PRIYAS_JOB, PDF, Map.of()).statusCode()).isEqualTo(409);
+
+        // 4. Priya (owns the job) sees the candidate and can open the resume.
+        HttpResponse<String> list = priya.get("/api/applications/job/" + PRIYAS_JOB);
+        assertThat(list.statusCode()).isEqualTo(200);
+        assertThat(list.body()).contains("\"id\":" + appId);
+        assertThat(priya.get("/api/applications/" + appId + "/resume").statusCode()).isEqualTo(200);
+
+        // 5. Another recruiter: everything about this job looks like it does not exist.
+        assertThat(otherRecruiter.get("/api/applications/job/" + PRIYAS_JOB).statusCode()).isEqualTo(404);
+        assertThat(otherRecruiter.get("/api/applications/" + appId + "/resume").statusCode()).isEqualTo(404);
+        assertThat(otherRecruiter.patch("/api/applications/" + appId + "/stage", "{\"stage\":\"REJECTED\"}")
+                .statusCode()).isEqualTo(404);
+        assertThat(stageOf(appId)).isEqualTo("APPLIED");
+
+        // 6. Candidates cannot use recruiter endpoints.
+        assertThat(candidate.get("/api/applications/job/" + PRIYAS_JOB).statusCode()).isEqualTo(403);
+
+        // 7. Priya moves the candidate. Skipping stages is refused; the next stage works.
+        assertThat(priya.patch("/api/applications/" + appId + "/stage", "{\"stage\":\"OFFER\"}")
+                .statusCode()).isEqualTo(400);
+        assertThat(priya.patch("/api/applications/" + appId + "/stage", "{\"stage\":\"SCREENING\"}")
+                .statusCode()).isEqualTo(200);
+        assertThat(stageOf(appId)).isEqualTo("SCREENING");
+
+        // 8. The candidate sees the new stage, and no score (that stays with the recruiter).
+        HttpResponse<String> mine = candidate.get("/api/applications/mine");
+        assertThat(mine.statusCode()).isEqualTo(200);
+        assertThat(mine.body()).contains("\"id\":" + appId, "\"stage\":\"SCREENING\"",
+                "\"jobTitle\":\"Backend Software Engineer\"").doesNotContain("matchScore");
+    }
+
+    @Test
+    void aFileThatIsNotAPdfIsRefusedAndNothingIsStored() throws Exception {
+        Session candidate = newCandidate();
+        long filesBefore = countUploads();
+
+        HttpResponse<String> res = candidate.apply(PRIYAS_JOB,
+                "hello, I am not a PDF".getBytes(StandardCharsets.UTF_8), Map.of());
+
+        assertThat(res.statusCode()).isEqualTo(400);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM applications WHERE candidate_id = ?",
+                Integer.class, candidate.userId())).isZero();
+        assertThat(countUploads()).isEqualTo(filesBefore);
+    }
+
+    // =============================================================== helpers
+
+    /** One logged-in user: holds their login cookie, like a browser would. */
+    private record Session(String cookie, int userId, ApplicationFlowIT it) {
+
+        HttpResponse<String> get(String path) throws Exception {
+            return it.send(it.get(path, cookie));
+        }
+
+        HttpResponse<String> post(String path, String json) throws Exception {
+            return it.send(it.postJson(path, json, cookie));
+        }
+
+        HttpResponse<String> patch(String path, String json) throws Exception {
+            return it.send(it.request(path, cookie)
+                    .header("Content-Type", "application/json")
+                    .method("PATCH", HttpRequest.BodyPublishers.ofString(json))
+                    .build());
+        }
+
+        /** Multipart form upload, the same request the React portal sends. */
+        HttpResponse<String> apply(int jobId, byte[] file, Map<String, String> extraFields) throws Exception {
+            String boundary = "----ats" + UUID.randomUUID();
+            ByteArrayOutputStream body = new ByteArrayOutputStream();
+            Map<String, String> fields = new java.util.LinkedHashMap<>(extraFields);
+            fields.put("jobId", String.valueOf(jobId));
+            for (Map.Entry<String, String> field : fields.entrySet()) {
+                body.writeBytes(("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
+                        + field.getKey() + "\"\r\n\r\n" + field.getValue() + "\r\n")
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            body.writeBytes(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"resume\"; "
+                    + "filename=\"resume.pdf\"\r\nContent-Type: application/pdf\r\n\r\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            body.writeBytes(file);
+            body.writeBytes(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+            return it.send(it.request("/api/applications", cookie)
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
+                    .build());
+        }
+    }
+
+    private Session newCandidate() throws Exception {
+        HttpResponse<String> res = register("Test Candidate", unique("cand") + "@example.com");
+        assertThat(res.statusCode()).isEqualTo(201);
+        return new Session(cookieFrom(res), idOf(res.body()), this);
+    }
+
+    private Session newRecruiter() throws Exception {
+        String email = unique("rec") + "@smartats.com";
+        authService.createRecruiter("Other Recruiter", email, SEED_PASSWORD);
+        return login(email, SEED_PASSWORD);
+    }
+
+    private Session login(String email, String password) throws Exception {
+        HttpResponse<String> res = send(postJson("/api/auth/login",
+                "{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}", null));
+        assertThat(res.statusCode()).as("login as %s", email).isEqualTo(200);
+        return new Session(cookieFrom(res), idOf(res.body()), this);
+    }
+
+    private HttpResponse<String> register(String name, String email) throws Exception {
+        return send(postJson("/api/auth/register", "{\"fullName\":\"" + name + "\",\"email\":\"" + email
+                + "\",\"password\":\"" + SEED_PASSWORD + "\"}", null));
+    }
+
+    private HttpRequest.Builder request(String path, String cookie) {
+        HttpRequest.Builder b = HttpRequest.newBuilder(url(path)).header("X-Requested-With", "XMLHttpRequest");
+        if (cookie != null) {
+            b.header("Cookie", cookie);
+        }
+        return b;
+    }
+
+    private HttpRequest get(String path, String cookie) {
+        return request(path, cookie).GET().build();
+    }
+
+    private HttpRequest postJson(String path, String json, String cookie) {
+        return request(path, cookie)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build();
+    }
+
+    private HttpResponse<String> send(HttpRequest request) throws Exception {
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private URI url(String path) {
+        return URI.create("http://localhost:" + port + path);
+    }
+
+    /** Every application id currently waiting on the scoring queue (reads them off the queue). */
+    private java.util.List<Integer> queuedApplicationIds() {
+        java.util.List<Integer> ids = new java.util.ArrayList<>();
+        Object message;
+        while ((message = rabbit.receiveAndConvert(RabbitMQConfig.RESUME_QUEUE, 2000)) != null) {
+            ids.add(((Number) ((Map<?, ?>) message).get("applicationId")).intValue());
+        }
+        return ids;
+    }
+
+    private String stageOf(int applicationId) {
+        return jdbc.queryForObject("SELECT stage FROM applications WHERE id = ?", String.class, applicationId);
+    }
+
+    private long countUploads() throws Exception {
+        try (var files = Files.list(UPLOADS)) {
+            return files.count();
+        }
+    }
+
+    private static String cookieFrom(HttpResponse<String> res) {
+        String header = res.headers().firstValue("Set-Cookie").orElseThrow();
+        return header.substring(0, header.indexOf(';')); // "ats_token=..."
+    }
+
+    private static int idOf(String json) {
+        Matcher m = Pattern.compile("\"id\":(\\d+)").matcher(json);
+        assertThat(m.find()).as("id in %s", json).isTrue();
+        return Integer.parseInt(m.group(1));
+    }
+
+    private static String unique(String prefix) {
+        return prefix + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    private static Path createUploadDir() {
+        try {
+            return Files.createTempDirectory("ats-it-uploads");
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}
