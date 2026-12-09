@@ -27,14 +27,26 @@ jobs:
       run:
         working-directory: core-service-java
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
           cache: maven # re-use downloaded libraries between runs
       # verify = Checkstyle (fails on any violation) -> compile -> all tests -> package
-      - run: mvn -B verify
+      # -ntp: no download progress lines, so the log shows what matters
+      - name: Build, lint and test
+        run: |
+          set -o pipefail
+          mvn -B -ntp verify 2>&1 | tee build.log
+      # On failure, copy the error lines into the job summary ("annotations"):
+      # visible on the pull request without opening the full log.
+      - name: Show errors on the pull request
+        if: failure()
+        run: |
+          grep -E "^\[ERROR\]|FAIL|Tests run:.*Failures: [1-9]|Exception" build.log \
+            | grep -v "^\[ERROR\] *$" | head -n 15 \
+            | while IFS= read -r line; do echo "::error title=Java build::${line}"; done
 
   python:
     name: Python resume engine (ruff + pytest)
@@ -43,8 +55,8 @@ jobs:
       run:
         working-directory: resume-engine-python
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
           cache: pip
@@ -60,8 +72,8 @@ jobs:
       run:
         working-directory: candidate-portal-react
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "24"
           cache: npm
@@ -77,8 +89,8 @@ jobs:
       run:
         working-directory: hr-dashboard-angular
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "24"
           cache: npm
@@ -92,6 +104,6 @@ jobs:
     name: Docker images (all 4 build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Proves every Dockerfile still works. Images are built, not published.
       - run: docker compose build
