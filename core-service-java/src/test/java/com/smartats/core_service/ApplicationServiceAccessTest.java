@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
@@ -174,7 +175,7 @@ class ApplicationServiceAccessTest {
             ArgumentCaptor<Application> saved = ArgumentCaptor.forClass(Application.class);
             verify(applications).save(saved.capture());
             assertEquals(NEHA.id(), saved.getValue().getCandidateId());
-            verify(rabbit).convertAndSend(anyString(), any(Object.class)); // sent for scoring
+            verify(rabbit).convertAndSend(anyString(), any(Object.class), any(MessagePostProcessor.class)); // sent for scoring
         }
 
         @Test

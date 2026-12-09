@@ -1,11 +1,13 @@
 package com.smartats.core_service.security;
 
+import com.smartats.core_service.observability.RequestIdFilter;
 import com.smartats.core_service.repository.UserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.MDC;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -41,6 +43,8 @@ public class JwtCookieFilter extends OncePerRequestFilter {
                         SecurityContextHolder.getContext().setAuthentication(
                                 new UsernamePasswordAuthenticationToken(
                                         principal, null, List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole()))));
+                        // Log lines for this request now say WHO made it (the id only, no personal data).
+                        MDC.put(RequestIdFilter.MDC_USER, String.valueOf(user.getId()));
                     });
         }
         chain.doFilter(request, response);

@@ -1,9 +1,12 @@
+import contextvars
 import json
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import asynccontextmanager, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pika
@@ -14,7 +17,65 @@ from pypdf import PdfReader
 
 from dsa_matcher import CandidateRanking, calculate_match_score
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+# ---------------------------------------------------------------- logging
+# The request ID of the upload that is being processed. Java puts it on the RabbitMQ message;
+# every log line written while handling that message carries it, so one search finds the
+# whole story of one resume across both services. A ContextVar is like a global, but each
+# thread (and each asyncio task) sees its own value.
+request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
+REQUEST_ID_HEADER = "x-request-id"
+# Same rule as Java: anything else could forge fake fields in JSON logs ("log injection").
+SAFE_REQUEST_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
+
+
+class RequestIdFilter(logging.Filter):
+    """Adds the current request ID to every log record."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = request_id_var.get() or "-"
+        return True
+
+
+class JsonFormatter(logging.Formatter):
+    """One JSON object per line, with the same field names as the Java service's logs."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        entry = {
+            "@timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
+            "level": record.levelname,
+            "logger_name": record.name,
+            "message": record.getMessage(),
+            "service": "resume-engine",
+        }
+        request_id = getattr(record, "request_id", "-")
+        if request_id != "-":
+            entry["requestId"] = request_id
+        if record.exc_info:
+            entry["stack_trace"] = self.formatException(record.exc_info)
+        return json.dumps(entry, ensure_ascii=False)
+
+
+def configure_logging(log_format: str) -> None:
+    """LOG_FORMAT=json in Docker (machines read it); readable text when you run it yourself."""
+    handler = logging.StreamHandler()
+    handler.addFilter(RequestIdFilter())
+    if log_format == "json":
+        handler.setFormatter(JsonFormatter())
+    else:
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [%(request_id)s] %(message)s"))
+    root = logging.getLogger()
+    root.handlers = [handler]
+    root.setLevel(logging.INFO)
+    # uvicorn sets up its own text handlers before importing this file; send its lines through ours.
+    # (uvicorn.access is left alone: "--no-access-log" switches it off, and must stay off.)
+    for name in ("uvicorn", "uvicorn.error"):
+        logging.getLogger(name).handlers = []
+        logging.getLogger(name).propagate = True
+    # The RabbitMQ library logs every connection step at INFO; only its warnings are worth reading.
+    logging.getLogger("pika").setLevel(logging.WARNING)
+
+
+configure_logging(os.getenv("LOG_FORMAT", "text").lower())
 log = logging.getLogger("resume-engine")
 
 # ---------------------------------------------------------------- config
@@ -177,8 +238,23 @@ def _publish(channel, queue: str, body: bytes, headers: dict) -> None:
     )
 
 
+def request_id_from(headers: dict) -> str | None:
+    value = headers.get(REQUEST_ID_HEADER)
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    return value if isinstance(value, str) and SAFE_REQUEST_ID.fullmatch(value) else None
+
+
 def handle_message(channel, method, properties, body) -> None:
     headers = dict(properties.headers or {})
+    token = request_id_var.set(request_id_from(headers))
+    try:
+        _handle_message(channel, method, headers, body)
+    finally:
+        request_id_var.reset(token)  # the next message must not inherit this ID
+
+
+def _handle_message(channel, method, headers: dict, body: bytes) -> None:
     retries = int(headers.get("retries", 0))
 
     try:

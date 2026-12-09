@@ -19,6 +19,7 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -138,6 +139,29 @@ class ApplicationFlowIT {
                 .doesNotContain("jdbc:", "localhost"); // components only, no connection details
     }
 
+    // ------------------------------------------------------------ request IDs
+
+    @Test
+    void everyResponseCarriesARequestIdEvenWhenRefused() throws Exception {
+        HttpResponse<String> refused = send(get("/api/applications/mine", null));
+        assertThat(refused.statusCode()).isEqualTo(401);
+        assertThat(refused.headers().firstValue("X-Request-ID")).hasValueSatisfying(
+                id -> assertThat(id).matches("[0-9a-f-]{36}"));
+    }
+
+    @Test
+    void aSafeIncomingRequestIdIsKeptAnUnsafeOneIsReplaced() throws Exception {
+        String safe = "trace-1234abcd";
+        assertThat(send(request("/api/jobs", null).header("X-Request-ID", safe).GET().build())
+                .headers().firstValue("X-Request-ID")).contains(safe);
+
+        // Quotes and braces could forge fields in JSON logs ("log injection"), so it is not trusted.
+        String unsafe = "abc\"},\"level\":\"ERROR";
+        assertThat(send(request("/api/jobs", null).header("X-Request-ID", unsafe).GET().build())
+                .headers().firstValue("X-Request-ID")).hasValueSatisfying(
+                        id -> assertThat(id).isNotEqualTo(unsafe).matches("[0-9a-f-]{36}"));
+    }
+
     @Test
     void healthIsNotOnThePublicApiPort() throws Exception {
         // The management port is internal; the public port must not serve it.
@@ -191,7 +215,9 @@ class ApplicationFlowIT {
         assertThat(UPLOADS.resolve((String) row.get("resume_file_path"))).exists().hasBinaryContent(PDF);
 
         // 2. A scoring job for Python is waiting on the real queue.
-        assertThat(queuedApplicationIds()).contains(appId);
+        //    It carries the same request ID as the upload, so Python's logs can be matched to Java's.
+        String uploadRequestId = applied.headers().firstValue("X-Request-ID").orElseThrow();
+        assertThat(queuedRequestIdsByApplication()).containsEntry(appId, uploadRequestId);
 
         // 3. Applying twice to the same job is refused.
         assertThat(candidate.apply(PRIYAS_JOB, PDF, Map.of()).statusCode()).isEqualTo(409);
@@ -335,14 +361,16 @@ class ApplicationFlowIT {
         return URI.create("http://localhost:" + port + path);
     }
 
-    /** Every application id currently waiting on the scoring queue (reads them off the queue). */
-    private java.util.List<Integer> queuedApplicationIds() {
-        java.util.List<Integer> ids = new java.util.ArrayList<>();
-        Object message;
-        while ((message = rabbit.receiveAndConvert(RabbitMQConfig.RESUME_QUEUE, 2000)) != null) {
-            ids.add(((Number) ((Map<?, ?>) message).get("applicationId")).intValue());
+    /** Application id -> request ID header, for every message waiting on the scoring queue (takes them off). */
+    private Map<Integer, String> queuedRequestIdsByApplication() {
+        Map<Integer, String> found = new java.util.HashMap<>();
+        Message message;
+        while ((message = rabbit.receive(RabbitMQConfig.RESUME_QUEUE, 2000)) != null) {
+            Map<?, ?> body = (Map<?, ?>) rabbit.getMessageConverter().fromMessage(message);
+            found.put(((Number) body.get("applicationId")).intValue(),
+                    message.getMessageProperties().getHeader(RabbitMQConfig.REQUEST_ID_HEADER));
         }
-        return ids;
+        return found;
     }
 
     private String stageOf(int applicationId) {

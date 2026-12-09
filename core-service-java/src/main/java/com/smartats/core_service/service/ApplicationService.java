@@ -7,12 +7,14 @@ import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.model.User;
+import com.smartats.core_service.observability.RequestIdFilter;
 import com.smartats.core_service.repository.ApplicationRepository;
 import com.smartats.core_service.repository.JobRepository;
 import com.smartats.core_service.repository.UserRepository;
 import com.smartats.core_service.security.AuthUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
@@ -115,7 +117,15 @@ public class ApplicationService {
                     "jobId", saved.getJobId(),
                     "resumeFileName", storedName
             );
-            rabbitTemplate.convertAndSend(RabbitMQConfig.RESUME_QUEUE, message);
+            // The request ID travels WITH the message, so Python logs the same ID as Java.
+            String requestId = MDC.get(RequestIdFilter.MDC_KEY);
+            rabbitTemplate.convertAndSend(RabbitMQConfig.RESUME_QUEUE, message, amqp -> {
+                if (requestId != null) {
+                    amqp.getMessageProperties().setHeader(RabbitMQConfig.REQUEST_ID_HEADER, requestId);
+                }
+                return amqp;
+            });
+            log.info("Application {} for job {} queued for scoring", saved.getId(), saved.getJobId());
         } catch (AmqpException e) {
             log.error("Could not queue application {} for scoring", saved.getId(), e);
             saved.setParseStatus("FAILED");
@@ -132,6 +142,7 @@ public class ApplicationService {
                 .orElseThrow(() -> ApiException.notFound("Application not found."));
 
         String target = StageRules.requireValidTransition(app.getStage(), nextStage);
+        log.info("Application {} moved {} -> {}", app.getId(), app.getStage(), target);
         app.setStage(target);
         Application saved = applicationRepository.save(app);
 
