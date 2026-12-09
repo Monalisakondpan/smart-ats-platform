@@ -75,6 +75,8 @@ public class SecurityConfig {
                         // anyone
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register", "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/jobs").permitAll()
+                        // health checks: served only on the internal management port (8081)
+                        .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         // recruiters only (the service also checks they OWN the job)
                         .requestMatchers(HttpMethod.GET, "/api/jobs/mine").hasRole("RECRUITER")
                         .requestMatchers(HttpMethod.POST, "/api/jobs").hasRole("RECRUITER")

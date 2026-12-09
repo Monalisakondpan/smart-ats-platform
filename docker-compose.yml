@@ -65,6 +65,12 @@ services:
       - "8080:8080" # the browser calls the API here
     volumes:
       - resume_uploads:/app/uploads # Java WRITES resumes
+    healthcheck: # "ready" = it can reach the database AND the queue (Actuator, internal port 8081)
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s # Java needs a little time to start; failures here do not count
     depends_on: # wait until the database and queue are really ready
       postgres:
         condition: service_healthy
@@ -86,6 +92,12 @@ services:
     # This keeps its unauthenticated /api/rankings endpoint off the outside network.
     volumes:
       - resume_uploads:/app/uploads:ro # Python only READS resumes (read-only = least privilege)
+    healthcheck: # "ready" = database answers AND the queue consumer is connected
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     depends_on:
       postgres:
         condition: service_healthy
@@ -102,6 +114,11 @@ services:
     container_name: ats-candidate-portal
     ports:
       - "5173:8080" # same address as the dev server, so CORS settings stay the same
+    healthcheck: # nginx answers
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
     networks:
       - ats-network
@@ -112,6 +129,11 @@ services:
     container_name: ats-hr-dashboard
     ports:
       - "4200:8080"
+    healthcheck: # nginx answers
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
     networks:
       - ats-network

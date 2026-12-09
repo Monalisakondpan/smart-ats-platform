@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pika
 import psycopg2
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pypdf import PdfReader
 
@@ -45,6 +45,9 @@ MAX_RETRIES = 5
 # The database is the source of truth; this is rebuilt from it on startup.
 job_rankings: dict[int, CandidateRanking] = {}
 rankings_lock = threading.Lock()
+
+# Set while the worker is connected to RabbitMQ and consuming; read by /health/ready.
+consumer_connected = threading.Event()
 
 
 class PermanentError(Exception):
@@ -218,8 +221,10 @@ def start_rabbitmq_consumer() -> None:
             channel.basic_qos(prefetch_count=1)
             channel.basic_consume(queue=RESUME_QUEUE, on_message_callback=handle_message)
             log.info("Connected to RabbitMQ, waiting for resumes...")
+            consumer_connected.set()
             channel.start_consuming()
         except Exception as exc:
+            consumer_connected.clear()
             log.warning("RabbitMQ connection lost, retry in 3s: %s", exc)
             time.sleep(3)
 
@@ -242,9 +247,29 @@ app.add_middleware(
 )
 
 
-@app.get("/api/health")
-def health_check():
-    return {"status": "UP", "service": "resume-engine-python"}
+# ---------------------------------------------------------------- health
+@app.get("/health/live")
+def liveness():
+    """The process is running. Deliberately checks nothing else: restarting this
+    service never fixes a database outage, it only adds restarts on top of it."""
+    return {"status": "UP"}
+
+
+@app.get("/health/ready")
+def readiness(response: Response):
+    """Can it do its job right now? Needs the database AND the queue consumer."""
+    checks = {"database": "DOWN", "queue": "UP" if consumer_connected.is_set() else "DOWN"}
+    try:
+        with db_cursor() as cur:
+            cur.execute("SELECT 1")
+            checks["database"] = "UP"
+    except Exception as exc:
+        log.warning("Readiness: database check failed: %s", exc)
+
+    ready = all(state == "UP" for state in checks.values())
+    if not ready:
+        response.status_code = 503  # "not ready": Docker and monitoring treat it as unhealthy
+    return {"status": "UP" if ready else "DOWN", "checks": checks}
 
 
 @app.get("/api/rankings/{job_id}")

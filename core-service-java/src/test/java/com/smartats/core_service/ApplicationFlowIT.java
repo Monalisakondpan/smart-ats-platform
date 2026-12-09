@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -77,6 +78,9 @@ class ApplicationFlowIT {
     @LocalServerPort
     private int port;
 
+    @LocalManagementPort
+    private int managementPort;
+
     @Autowired
     private JdbcTemplate jdbc;
 
@@ -121,6 +125,23 @@ class ApplicationFlowIT {
     void anonymousCallersGet401() throws Exception {
         assertThat(send(get("/api/applications/mine", null)).statusCode()).isEqualTo(401);
         assertThat(send(get("/api/jobs/mine", null)).statusCode()).isEqualTo(401);
+    }
+
+    // ---------------------------------------------------------- health checks
+
+    @Test
+    void readinessChecksTheRealDatabaseAndQueue() throws Exception {
+        HttpResponse<String> res = send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + managementPort + "/actuator/health/readiness")).build());
+        assertThat(res.statusCode()).isEqualTo(200);
+        assertThat(res.body()).contains("\"status\":\"UP\"", "\"db\"", "\"rabbit\"")
+                .doesNotContain("jdbc:", "localhost"); // components only, no connection details
+    }
+
+    @Test
+    void healthIsNotOnThePublicApiPort() throws Exception {
+        // The management port is internal; the public port must not serve it.
+        assertThat(send(get("/actuator/health", null)).statusCode()).isNotEqualTo(200);
     }
 
     // --------------------------------------------------------- database rules
