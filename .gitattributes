@@ -1,0 +1,16 @@
+# Line endings, decided by the repository instead of each person's git settings.
+# Text files are stored with LF (Linux style). Docker images and GitHub Actions run on Linux,
+# where a CRLF shell script fails with errors like "/bin/sh^M: bad interpreter".
+* text=auto eol=lf
+
+# Windows-only scripts keep Windows line endings (CRLF), or cmd.exe can misread them.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Never touch these: they are not text.
+*.png binary
+*.jpg binary
+*.ico binary
+*.pdf binary
+*.jar binary

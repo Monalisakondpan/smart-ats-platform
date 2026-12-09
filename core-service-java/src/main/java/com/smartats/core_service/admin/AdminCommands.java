@@ -95,8 +95,12 @@ public final class AdminCommands {
             return new String(first);
         } finally {
             // Do not leave the password lying around in memory longer than needed
-            if (first != null) Arrays.fill(first, '\0');
-            if (second != null) Arrays.fill(second, '\0');
+            if (first != null) {
+                Arrays.fill(first, '\0');
+            }
+            if (second != null) {
+                Arrays.fill(second, '\0');
+            }
         }
     }
 }

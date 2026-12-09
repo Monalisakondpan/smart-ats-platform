@@ -1,0 +1,19 @@
+# ruff: Python linter (finds bugs and style problems without running the code).
+# Run:  python -m ruff check .        Auto-fix safe issues:  python -m ruff check --fix .
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = [
+    "E", "W",  # pycodestyle: basic style errors and warnings
+    "F",       # pyflakes: real bugs (unused imports/variables, undefined names)
+    "I",       # isort: imports in a consistent order
+    "B",       # bugbear: likely bugs (mutable default arguments, ...)
+    "UP",      # pyupgrade: use modern Python syntax
+    "SIM",     # simplify: needlessly complicated code
+    "S",       # bandit: security problems (SQL built from strings, hard-coded secrets, ...)
+]
+
+[lint.per-file-ignores]
+# pytest tests are MEANT to use assert
+"test_*.py" = ["S101"]

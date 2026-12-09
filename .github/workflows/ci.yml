@@ -1,0 +1,109 @@
+# ---------------------------------------------------------------------------
+# CI: on every push to main and every pull request, GitHub runs ALL linters and
+# tests of all 4 apps, and builds every Docker image. A red X = do not merge.
+# The 5 jobs run in parallel on fresh Linux machines.
+# ---------------------------------------------------------------------------
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: this workflow can only READ the code, never change the repo.
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the older, now pointless run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  java:
+    name: Java core service (Checkstyle + 44 tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core-service-java
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven # re-use downloaded libraries between runs
+      # verify = Checkstyle (fails on any violation) -> compile -> all tests -> package
+      # -ntp: no download progress lines, so the log shows what matters
+      - name: Build, lint and test
+        run: |
+          set -o pipefail
+          mvn -B -ntp verify 2>&1 | tee build.log
+      # On failure, copy the error lines into the job summary ("annotations"):
+      # visible on the pull request without opening the full log.
+      - name: Show errors on the pull request
+        if: failure()
+        run: |
+          grep -E "^\[ERROR\]|FAIL|Tests run:.*Failures: [1-9]|Exception" build.log \
+            | grep -v "^\[ERROR\] *$" | head -n 15 \
+            | while IFS= read -r line; do echo "::error title=Java build::${line}"; done
+
+  python:
+    name: Python resume engine (ruff + pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: resume-engine-python
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: resume-engine-python/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest -q
+
+  react:
+    name: React candidate portal (lint + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: candidate-portal-react
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: candidate-portal-react/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  angular:
+    name: Angular recruiter dashboard (lint + tests + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hr-dashboard-angular
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: hr-dashboard-angular/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npx ng test --watch=false
+      - run: npm run build
+
+  docker:
+    name: Docker images (all 4 build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # Proves every Dockerfile still works. Images are built, not published.
+      - run: docker compose build

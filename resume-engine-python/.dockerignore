@@ -1,0 +1,9 @@
+# Not sent to Docker when building.
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+test_*.py
+requirements-dev.txt
+*.log
