@@ -6,3 +6,4 @@ psycopg2-binary>=2.9
 pypdf>=5.0
 prometheus-client>=0.21  # publishes /metrics for Prometheus
 fastembed>=0.7,<1  # local embedding model for resume search (ONNX, no PyTorch)
+langgraph>=1.3,<2  # AI screening workflow (screening_graph.py)
