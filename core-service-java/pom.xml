@@ -121,6 +121,12 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <!-- UTC: the same on every machine. The JVM otherwise sends the computer's zone to
+                         Postgres, and Windows says "Asia/Calcutta", an old name the Debian-based
+                         pgvector image does not know (the connection is refused). -->
+                    <argLine>-Duser.timezone=UTC</argLine>
+                </configuration>
                 <executions>
                     <execution>
                         <goals>

@@ -4,6 +4,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { API_BASE, Page, User, emptyPage, errorMessage } from './api';
 import { Login } from './login';
 import { AiAnalysisPanel } from './ai-analysis';
+import { ResumeSearch } from './resume-search';
 
 export interface Job {
   id: number;
@@ -41,7 +42,7 @@ const CANDIDATES_PER_PAGE = 20;
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, Login, AiAnalysisPanel],
+  imports: [FormsModule, Login, AiAnalysisPanel, ResumeSearch],
   templateUrl: './app.html',
   styleUrl: './app.css'
 })

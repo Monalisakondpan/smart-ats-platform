@@ -19,8 +19,15 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# The search embedding model (65 MB), downloaded once at BUILD time into the image. At run time
+# the service is offline for it (HF_HUB_OFFLINE): no download on start, no outside dependency.
+ENV EMBEDDING_CACHE_DIR=/app/models
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='/app/models')" \
+    && chmod -R a+rX /app/models
+ENV HF_HUB_OFFLINE=1
+
 # Only the code that runs. Tests stay out of the image (CI runs them).
-COPY main.py dsa_matcher.py replay_failed.py ai_analysis.py ./
+COPY main.py dsa_matcher.py replay_failed.py ai_analysis.py search_index.py ./
 
 # docker-compose mounts the SAME volume here as the Java service's /app/uploads (read-only for Python).
 # Created here too, owned by app: whichever container starts first, the volume gets the right owner.

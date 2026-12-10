@@ -1,0 +1,9 @@
+Anika Desai
+anika.desai@example.com | +91 90000 11111
+Frontend engineer, 5 years
+Experience
+- Built the customer dashboard in React and TypeScript, used by 40,000 merchants.
+- Cut page load time by 45% with code splitting and image lazy loading.
+- Wrote component tests with Jest and React Testing Library; end-to-end tests with Playwright.
+- Worked with designers in Figma to build an accessible design system (WCAG 2.1 AA).
+Skills: React, TypeScript, CSS, Next.js, GraphQL

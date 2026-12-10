@@ -71,6 +71,15 @@ public class AtsMetrics {
         hashingTurnedAway.increment();
     }
 
+    /** One resume search; byMeaning false = the embedding service was down, words only. */
+    public void resumeSearch(boolean byMeaning) {
+        Counter.builder("ats.search.requests")
+                .description("Resume searches, by mode (hybrid = meaning + words)")
+                .tag("mode", byMeaning ? "hybrid" : "words_only")
+                .register(registry)
+                .increment();
+    }
+
     /** Stage names come from StageRules, a fixed set of five, so they are safe as a label. */
     public void stageChanged(String toStage) {
         stageCounter(toStage).increment();

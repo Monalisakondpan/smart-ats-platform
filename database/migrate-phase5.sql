@@ -23,3 +23,29 @@ CREATE TABLE IF NOT EXISTS ai_analyses (
 );
 -- The worker asks "which PENDING row is due next?": only those rows are in this index.
 CREATE INDEX IF NOT EXISTS idx_ai_analyses_due ON ai_analyses(next_attempt_at) WHERE status = 'PENDING';
+
+-- Resume search (Phase 5): each resume is split into short passages ("chunks"), stored with
+-- an embedding (384 numbers that capture meaning, from a small model running inside
+-- resume-engine) and a full-text index (exact words). Search combines both ("hybrid search").
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE IF NOT EXISTS resume_chunks (
+    id             BIGSERIAL PRIMARY KEY,
+    application_id INT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+    chunk_no       INT NOT NULL,
+    content        TEXT NOT NULL,
+    embedding      vector(384) NOT NULL,
+    content_tsv    tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
+    UNIQUE (application_id, chunk_no)
+);
+-- Nearest-neighbour search by cosine distance (HNSW: fast approximate search on a graph).
+CREATE INDEX IF NOT EXISTS idx_resume_chunks_embedding ON resume_chunks USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS idx_resume_chunks_tsv ON resume_chunks USING gin (content_tsv);
+
+-- Resumes waiting to be split and embedded. The scorer adds a row; the indexer works through them.
+CREATE TABLE IF NOT EXISTS search_index_queue (
+    application_id  INT PRIMARY KEY REFERENCES applications(id) ON DELETE CASCADE,
+    attempts        INT NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMP NOT NULL DEFAULT now(),
+    error           TEXT
+);

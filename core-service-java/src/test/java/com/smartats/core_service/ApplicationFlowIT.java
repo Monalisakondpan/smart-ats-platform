@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.smartats.core_service.config.RabbitMQConfig;
 import com.smartats.core_service.security.AuthCookies;
 import com.smartats.core_service.service.AuthService;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -34,6 +36,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
+import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
 /**
@@ -60,7 +63,8 @@ class ApplicationFlowIT {
 
     @Container
     @ServiceConnection
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
+            DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"))
             .withDatabaseName("smart_ats_db")
             .withCopyFileToContainer(MountableFile.forHostPath("../database/init.sql"),
                     "/docker-entrypoint-initdb.d/init.sql");
@@ -71,6 +75,11 @@ class ApplicationFlowIT {
 
     private static final Path UPLOADS = createUploadDir();
 
+    // A stand-in for the Python resume engine's /internal/embed: every question becomes [1, 0, 0, ...].
+    // embeddingUp = false makes it answer 503, like a resume engine that is down.
+    private static volatile boolean embeddingUp = true;
+    private static final HttpServer EMBEDDINGS = startFakeEmbeddingService();
+
     @DynamicPropertySource
     static void uploadDir(DynamicPropertyRegistry registry) {
         registry.add("app.upload-dir", UPLOADS::toString);
@@ -78,6 +87,7 @@ class ApplicationFlowIT {
         // so the per-address limit is raised here to keep tests from blocking each other.
         // The per-account limit stays at its real value (5); LoginRateLimiterTest covers both limits.
         registry.add("app.auth.login.max-failures-per-address", () -> "1000");
+        registry.add("app.resume-engine.url", () -> "http://127.0.0.1:" + EMBEDDINGS.getAddress().getPort());
     }
 
     @LocalServerPort
@@ -348,6 +358,82 @@ class ApplicationFlowIT {
         assertThat(newRecruiter().get("/api/applications/" + appId + "/ai-analysis").statusCode()).isEqualTo(404);
         assertThat(priya.get("/api/applications/999999/ai-analysis").statusCode()).isEqualTo(404);
         assertThat(candidate.get("/api/applications/" + appId + "/ai-analysis").statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void resumeSearchFindsByMeaningAndByWordsButOnlyInMyOwnJobs() throws Exception {
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        Session other = newRecruiter();
+        int otherJob = idOf(other.post("/api/jobs",
+                "{\"title\":\"Other team\",\"description\":\"d\",\"requiredSkills\":[\"Kubernetes\"]}").body());
+        int byMeaning = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        int byWords = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        int othersCandidate = idOf(newCandidate().apply(otherJob, PDF, Map.of()).body());
+
+        // What the Python indexer writes: passages with embeddings. [1,0,...] = the same meaning as
+        // every question from the fake service; [0,1,0,...] = unrelated (cosine distance 1).
+        addPassage(byMeaning, "Ran containerised services in production for three years.", 0);
+        addPassage(byWords, "Certified Kubernetes administrator.", 1);
+        addPassage(othersCandidate, "Kubernetes and containers every day.", 0); // another recruiter's job
+
+        String both = priya.get("/api/search/resumes?q=Kubernetes").body();
+        assertThat(both).contains("\"byMeaning\":true",
+                        "\"applicationId\":" + byMeaning, "\"matchedBy\":\"MEANING\"",
+                        "\"applicationId\":" + byWords, "\"matchedBy\":\"WORDS\"",
+                        "\"passage\":\"Certified Kubernetes administrator.\"")
+                .doesNotContain("\"applicationId\":" + othersCandidate + ",");
+
+        // The resume engine is down: search still works, by words only, and says so.
+        embeddingUp = false;
+        try {
+            String wordsOnly = priya.get("/api/search/resumes?q=Kubernetes").body();
+            assertThat(wordsOnly).contains("\"byMeaning\":false", "\"applicationId\":" + byWords)
+                    .doesNotContain("\"applicationId\":" + byMeaning + ",");
+        } finally {
+            embeddingUp = true;
+        }
+
+        // Filtering by someone else's job finds nothing; their recruiter finds only their own.
+        assertThat(priya.get("/api/search/resumes?q=Kubernetes&jobId=" + otherJob).body())
+                .contains("\"results\":[]");
+        assertThat(other.get("/api/search/resumes?q=Kubernetes").body())
+                .contains("\"applicationId\":" + othersCandidate)
+                .doesNotContain("\"applicationId\":" + byWords + ",");
+
+        assertThat(priya.get("/api/search/resumes?q=x").statusCode()).isEqualTo(400);
+        assertThat(newCandidate().get("/api/search/resumes?q=Kubernetes").statusCode()).isEqualTo(403);
+    }
+
+    private void addPassage(int applicationId, String text, int hotDimension) {
+        StringBuilder vector = new StringBuilder("[");
+        for (int i = 0; i < 384; i++) {
+            vector.append(i == 0 ? "" : ",").append(i == hotDimension ? "1" : "0");
+        }
+        jdbc.update("INSERT INTO resume_chunks (application_id, chunk_no, content, embedding) VALUES (?, 0, ?, ?::vector)",
+                applicationId, text, vector.append(']').toString());
+    }
+
+    private static HttpServer startFakeEmbeddingService() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/internal/embed", exchange -> {
+                exchange.getRequestBody().readAllBytes();
+                StringBuilder vector = new StringBuilder("[1");
+                for (int i = 1; i < 384; i++) {
+                    vector.append(",0");
+                }
+                byte[] body = ("{\"model\":\"fake\",\"embedding\":" + vector + "]}").getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(embeddingUp ? 200 : 503, embeddingUp ? body.length : -1);
+                if (embeddingUp) {
+                    exchange.getResponseBody().write(body);
+                }
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

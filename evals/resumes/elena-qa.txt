@@ -1,0 +1,9 @@
+Elena Rossi
+elena.rossi@example.com | +91 90000 55555
+QA automation engineer, 5 years
+Experience
+- Automated regression tests for REST APIs with Java, RestAssured and JUnit 5.
+- Built UI test suites in Selenium and Cypress that run on every pull request.
+- Ran performance tests with k6 and JMeter before each release.
+- Reported and tracked defects in Jira; reduced escaped bugs by 30%.
+Skills: Java, Selenium, Cypress, k6, JUnit, SQL

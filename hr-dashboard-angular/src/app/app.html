@@ -20,6 +20,8 @@
   } @else if (user() === null) {
     <app-login (loggedIn)="onLoggedIn($event)" />
   } @else {
+  <app-resume-search [jobId]="selectedJobId()" />
+
   <div class="grid">
     <!-- Left Column: Post Job & Select Job -->
     <aside class="panel">
