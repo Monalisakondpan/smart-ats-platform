@@ -90,6 +90,9 @@ public class SecurityConfig {
                         // anyone
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register", "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/jobs").permitAll()
+                        // API documentation (lists endpoints only; each endpoint still checks the login)
+                        .requestMatchers(HttpMethod.GET, "/api/docs", "/api/docs/**", "/api/openapi",
+                                "/api/openapi/**", "/swagger-ui/**", "/api/swagger-ui/**").permitAll()
                         // health checks and metrics: served only on the internal management port (8081),
                         // which docker-compose never publishes. Only Docker and Prometheus reach it.
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**",

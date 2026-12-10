@@ -19,6 +19,15 @@ DB_PASSWORD=... MQ_PASSWORD=... ./mvnw spring-boot:run      # http://localhost:8
 All settings are environment variables with defaults, listed in
 [application.properties](src/main/resources/application.properties).
 
+## API documentation
+
+With the service running, open **http://localhost:8080/api/docs** (Swagger UI). The raw OpenAPI 3.1
+description is at `/api/openapi`. Both are generated from the controllers on every start, so they
+cannot drift from the code, and an integration test fails if an endpoint has no summary.
+
+To try calls from the page, run `POST /api/auth/login` first: the login cookie it sets is sent with
+every later request. Set `API_DOCS_ENABLED=false` to switch the docs off.
+
 ## Test
 
 ```sh

@@ -47,6 +47,13 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!-- API documentation: OpenAPI description and the Swagger UI page, generated from the
+             controllers. 3.2.0 is the release built against Spring Boot 4.1.2. -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>3.2.0</version>
+        </dependency>
         <!-- Publishes the metrics in the format Prometheus reads (/actuator/prometheus) -->
         <dependency>
             <groupId>io.micrometer</groupId>

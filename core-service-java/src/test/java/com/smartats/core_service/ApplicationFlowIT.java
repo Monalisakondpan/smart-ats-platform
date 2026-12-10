@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -40,6 +41,10 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Integration tests: the whole Java service against a REAL Postgres and a REAL RabbitMQ.
@@ -116,6 +121,13 @@ class ApplicationFlowIT {
     @Autowired
     private AuthService authService;
 
+    @Autowired
+    private JsonMapper json;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private RequestMappingHandlerMapping endpoints;
+
     private final HttpClient http = HttpClient.newHttpClient();
 
     // ---------------------------------------------------------------- login
@@ -174,6 +186,47 @@ class ApplicationFlowIT {
     void anonymousCallersGet401() throws Exception {
         assertThat(send(get("/api/applications/mine", null)).statusCode()).isEqualTo(401);
         assertThat(send(get("/api/jobs/mine", null)).statusCode()).isEqualTo(401);
+    }
+
+    // ---------------------------------------------------------- API documentation
+
+    @Test
+    void theApiDocsListEveryRealEndpointWithASummary() throws Exception {
+        HttpResponse<String> docs = send(get("/api/openapi", null)); // readable without logging in
+        assertThat(docs.statusCode()).isEqualTo(200);
+        JsonNode paths = json.readTree(docs.body()).get("paths");
+
+        int checked = 0;
+        for (RequestMappingInfo info : endpoints.getHandlerMethods().keySet()) {
+            for (String path : info.getPatternValues()) {
+                if (!path.startsWith("/api/") || path.startsWith("/api/openapi") || path.startsWith("/api/docs")) {
+                    continue; // only our own API, not the docs pages themselves
+                }
+                for (var method : info.getMethodsCondition().getMethods()) {
+                    String where = method + " " + path;
+                    JsonNode operation = paths.path(path).path(method.name().toLowerCase());
+                    assertThat(operation.isMissingNode()).as(where + " is in the docs").isFalse();
+                    assertThat(operation.path("summary").asString("")).as(where + " has a summary").isNotBlank();
+                    boolean changes = !method.name().equals("GET");
+                    boolean documentsCsrfHeader = false;
+                    for (JsonNode parameter : operation.path("parameters")) {
+                        documentsCsrfHeader |= "X-Requested-With".equals(parameter.path("name").asString(""));
+                    }
+                    assertThat(documentsCsrfHeader).as(where + " documents the CSRF header").isEqualTo(changes);
+                    checked++;
+                }
+            }
+        }
+        assertThat(checked).as("endpoints checked").isGreaterThanOrEqualTo(19);
+        assertThat(paths.has("/actuator/health")).as("health stays off the public docs").isFalse();
+    }
+
+    @Test
+    void theApiDocsPageIsServed() throws Exception {
+        HttpClient followingRedirects = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
+        HttpResponse<String> page = followingRedirects.send(get("/api/docs", null), HttpResponse.BodyHandlers.ofString());
+        assertThat(page.statusCode()).isEqualTo(200);
+        assertThat(page.body()).containsIgnoringCase("swagger-ui");
     }
 
     // ---------------------------------------------------------- health checks

@@ -110,6 +110,7 @@ optional: without it the AI analysis and the assistant are off, and everything e
 | http://localhost:5173 | Candidate portal |
 | http://localhost:4200 | Recruiter dashboard |
 | http://localhost:8080/api | REST API |
+| http://localhost:8080/api/docs | **API documentation**: every endpoint, with a "Try it out" button |
 | http://localhost:3000 | Grafana dashboard (user `admin`, password from `.env`) |
 | http://localhost:9090 | Prometheus |
 | http://localhost:15672 | RabbitMQ admin |
@@ -171,6 +172,7 @@ docs/                    AI design, performance results, runbook
 
 | Document | About |
 |---|---|
+| [API docs](http://localhost:8080/api/docs) (when running) | Every endpoint, its inputs and outputs, generated from the code; raw OpenAPI at `/api/openapi` |
 | [docs/ai.md](docs/ai.md) | How each AI feature works, its guardrails, and what live testing changed |
 | [evals/RESULTS.md](evals/RESULTS.md) | How accurate the AI is, measured, and the decisions the numbers drove |
 | [docs/performance.md](docs/performance.md) | Load test results, the bottlenecks found and how they were fixed |
