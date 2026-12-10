@@ -38,6 +38,8 @@ public class RequestIdFilter extends OncePerRequestFilter {
     // An ID sent by a caller is reused only if it looks safe: it ends up in logs, and a value with
     // line breaks or JSON characters could forge fake log lines ("log injection").
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9-]{8,64}");
+    private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
+    private static final int MAX_LOGGED = 512;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -54,17 +56,27 @@ public class RequestIdFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
         } finally {
             long durationMs = (System.nanoTime() - start) / 1_000_000;
+            String method = forLog(request.getMethod());
+            String path = forLog(request.getRequestURI());
             log.atInfo()
-                    .addKeyValue("method", request.getMethod())
-                    .addKeyValue("path", request.getRequestURI())
+                    .addKeyValue("method", method)
+                    .addKeyValue("path", path)
                     .addKeyValue("status", response.getStatus())
                     .addKeyValue("durationMs", durationMs)
-                    .log("{} {} -> {} in {} ms", request.getMethod(), request.getRequestURI(),
-                            response.getStatus(), durationMs);
+                    .log("{} {} -> {} in {} ms", method, path, response.getStatus(), durationMs);
             // Threads are reused for the next request: never leave this request's IDs behind.
             MDC.remove(MDC_KEY);
             MDC.remove(MDC_USER);
         }
+    }
+
+    /** The caller controls the path: line breaks or control characters could forge fake log lines. */
+    static String forLog(String value) {
+        if (value == null) {
+            return "";
+        }
+        String clean = CONTROL.matcher(value).replaceAll("_");
+        return clean.length() > MAX_LOGGED ? clean.substring(0, MAX_LOGGED) + "..." : clean;
     }
 
     /** Health checks run every few seconds; logging each one would bury the real traffic. */
