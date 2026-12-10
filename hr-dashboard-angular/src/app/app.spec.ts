@@ -17,6 +17,7 @@ function candidate(id: number, name: string) {
   return {
     id, jobId: 1, candidateId: id, candidateName: name, candidateEmail: 'c@x.com',
     stage: 'APPLIED', parseStatus: 'DONE', matchScore: 75, extractedSkills: ['Java'], appliedAt: '2026-11-29T10:00:00',
+    rejectionShownToCandidateAt: null as string | null,
   };
 }
 
@@ -78,6 +79,18 @@ describe('App', () => {
     expect(text).toContain('Rahul Verma');
     expect(text).toContain('75% Match');
     expect(text).not.toContain('Next →'); // everything fits on one page: no pager
+  });
+
+  it('tells the recruiter when a rejection reaches the candidate', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([JOB], 0, 1, 10));
+    const later = { ...candidate(7, 'Rahul Verma'), stage: 'REJECTED', rejectionShownToCandidateAt: '2099-01-01T00:00:00Z' };
+    const told = { ...candidate(8, 'Neha Gupta'), stage: 'REJECTED', rejectionShownToCandidateAt: '2020-01-01T00:00:00Z' };
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([later, told]));
+    const text = await settle(fixture);
+    expect(text).toContain('The candidate sees this from');
+    expect(text).toContain('The candidate has been told.');
   });
 
   it('pages through candidates and keeps the rank across pages', async () => {

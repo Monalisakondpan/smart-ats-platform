@@ -16,3 +16,11 @@ CREATE INDEX IF NOT EXISTS idx_jobs_recruiter_recent
 DROP INDEX IF EXISTS idx_applications_job_score;
 DROP INDEX IF EXISTS idx_applications_candidate;
 DROP INDEX IF EXISTS idx_jobs_status;
+
+-- Delayed rejection notice: remember the stage before the last change, and when it changed.
+ALTER TABLE applications ADD COLUMN IF NOT EXISTS previous_stage VARCHAR(30)
+    CHECK (previous_stage IN ('APPLIED', 'SCREENING', 'INTERVIEW', 'OFFER', 'REJECTED'));
+ALTER TABLE applications ADD COLUMN IF NOT EXISTS stage_changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+-- Existing rows: the exact time is unknown, so use the application time. Rejections made before
+-- this change are therefore already "old" and shown to the candidate, as they were before.
+UPDATE applications SET stage_changed_at = applied_at WHERE stage_changed_at IS NULL;

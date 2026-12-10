@@ -26,6 +26,8 @@ export interface Candidate {
   matchScore: number;
   extractedSkills: string[];
   appliedAt: string;
+  /** Only for REJECTED: when the candidate starts to see it (an ISO time in UTC). */
+  rejectionShownToCandidateAt: string | null;
 }
 
 const POLL_EVERY_MS = 3000;
@@ -143,6 +145,17 @@ export class App implements OnInit, OnDestroy {
     if (jobId === null) return;
     this.pollCount = 0;
     this.loadCandidates(jobId, page);
+  }
+
+  /**
+   * Rejections reach the candidate after a delay (the server decides how long), so the recruiter
+   * is told when. `now` is a parameter so tests can pass a fixed time.
+   */
+  rejectionNotice(shownAt: string, now: Date = new Date()): string {
+    const when = new Date(shownAt);
+    if (when <= now) return 'The candidate has been told.';
+    const text = when.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return `The candidate sees this from ${text}.`;
   }
 
   /** The rank across all pages: page 2 (size 20) starts at #21. */

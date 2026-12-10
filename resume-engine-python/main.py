@@ -232,16 +232,20 @@ def process_resume_event(payload: dict) -> str:
 
         # Only move APPLIED -> SCREENING, and only when the resume had readable text.
         # If a recruiter already moved the application, leave their decision alone.
+        # previous_stage and stage_changed_at record the move, like Java does for recruiters.
+        # (Every CASE reads the row as it was before this UPDATE, so they all agree.)
         cur.execute(
             """
             UPDATE applications
             SET match_score = %s,
                 extracted_skills = %s,
                 parse_status = %s,
+                previous_stage = CASE WHEN stage = 'APPLIED' AND %s THEN stage ELSE previous_stage END,
+                stage_changed_at = CASE WHEN stage = 'APPLIED' AND %s THEN now() ELSE stage_changed_at END,
                 stage = CASE WHEN stage = 'APPLIED' AND %s THEN 'SCREENING' ELSE stage END
             WHERE id = %s;
             """,
-            (score, matched_skills, parse_status, has_text, application_id),
+            (score, matched_skills, parse_status, has_text, has_text, has_text, application_id),
         )
         if cur.rowcount == 0:
             raise PermanentError(f"Application #{application_id} not found")

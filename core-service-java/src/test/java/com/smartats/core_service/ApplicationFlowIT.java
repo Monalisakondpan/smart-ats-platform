@@ -295,6 +295,28 @@ class ApplicationFlowIT {
     }
 
     @Test
+    void aRejectionReachesTheCandidateOnlyAfterTheNoticeDelay() throws Exception {
+        Session candidate = newCandidate();
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int appId = idOf(candidate.apply(PRIYAS_JOB, PDF, Map.of()).body());
+
+        HttpResponse<String> rejected = priya.patch("/api/applications/" + appId + "/stage", "{\"stage\":\"REJECTED\"}");
+        assertThat(rejected.statusCode()).isEqualTo(200);
+        assertThat(rejected.body()).contains("\"stage\":\"REJECTED\"")
+                .containsPattern("\"rejectionShownToCandidateAt\":\"[0-9T:.-]+Z\""); // an exact moment, in UTC
+
+        // The default delay is 48 hours: the candidate still sees where they were before.
+        HttpResponse<String> mine = candidate.get("/api/applications/mine");
+        assertThat(mine.body()).contains("\"id\":" + appId, "\"stage\":\"APPLIED\"").doesNotContain("REJECTED");
+        assertThat(jdbc.queryForObject("SELECT previous_stage FROM applications WHERE id = ?", String.class, appId))
+                .isEqualTo("APPLIED");
+
+        // Two days later (moved back in the database, instead of waiting), it is shown.
+        jdbc.update("UPDATE applications SET stage_changed_at = stage_changed_at - INTERVAL '49 hours' WHERE id = ?", appId);
+        assertThat(candidate.get("/api/applications/mine").body()).contains("\"stage\":\"REJECTED\"");
+    }
+
+    @Test
     void listsComeBackOnePageAtATimeNewestFirst() throws Exception {
         Session recruiter = newRecruiter(); // a fresh recruiter, so the totals are exactly ours
         int[] ids = new int[3];

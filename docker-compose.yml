@@ -68,6 +68,8 @@ services:
       # Optional: put JWT_SECRET=... (32+ characters) in a .env file next to this one,
       # so logins survive a restart. Empty = a random key on every start.
       JWT_SECRET: ${JWT_SECRET:-}
+      # How long after a rejection the candidate sees it (48h, 30m, 2d...). Optional.
+      REJECTION_NOTICE_DELAY: ${REJECTION_NOTICE_DELAY:-48h}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash # one JSON object per log line
     ports:
       - "8080:8080" # the browser calls the API here

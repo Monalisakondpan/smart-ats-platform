@@ -38,6 +38,11 @@ CREATE TABLE applications (
     match_score NUMERIC(5, 2) DEFAULT 0.00,
     extracted_skills TEXT[],
     applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    -- The stage before the last change, and when it changed. A rejection is shown to the
+    -- candidate only some time after it was made; until then they keep seeing previous_stage.
+    previous_stage VARCHAR(30)
+        CHECK (previous_stage IN ('APPLIED', 'SCREENING', 'INTERVIEW', 'OFFER', 'REJECTED')),
+    stage_changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(job_id, candidate_id)
 );
 

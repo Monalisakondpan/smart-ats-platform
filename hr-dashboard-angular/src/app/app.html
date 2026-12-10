@@ -101,6 +101,9 @@
 
           <div class="tags">
             <span class="stage-pill">{{ app.stage }}</span>
+            @if (app.rejectionShownToCandidateAt; as shownAt) {
+              <span class="notice">{{ rejectionNotice(shownAt) }}</span>
+            }
             @for (skill of app.extractedSkills; track skill) {
               <span class="skill-pill">✓ {{ skill }}</span>
             }

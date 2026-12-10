@@ -285,3 +285,6 @@
 
 /* Rank across all pages (#1, #2, ... #21 on page 2) */
 .rank { color: #64748b; font-weight: 600; margin-right: 6px; }
+
+/* "The candidate sees this from ..." on rejected cards */
+.notice { color: #64748b; font-size: 13px; font-style: italic; align-self: center; }

@@ -32,6 +32,11 @@ import org.springframework.mock.web.MockMultipartFile;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -64,6 +69,11 @@ class ApplicationServiceAccessTest {
     static final AuthUser RAHUL = new AuthUser(2, "Rahul Verma", "rahul@example.com", "CANDIDATE");
     static final AuthUser NEHA = new AuthUser(3, "Neha", "neha@example.com", "CANDIDATE");
 
+    /** "Now" for every test: a fixed clock, so time rules are tested without waiting. */
+    static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 10, 12, 0);
+    static final Clock CLOCK = Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
+    static final Duration NOTICE_DELAY = Duration.ofHours(48);
+
     @TempDir
     Path uploads;
 
@@ -81,7 +91,8 @@ class ApplicationServiceAccessTest {
         users = mock(UserRepository.class);
         rabbit = mock(RabbitTemplate.class);
         registry = new SimpleMeterRegistry();
-        service = new ApplicationService(applications, jobs, users, rabbit, new AtsMetrics(registry), uploads.toString());
+        service = new ApplicationService(applications, jobs, users, rabbit, new AtsMetrics(registry), uploads.toString(),
+                CLOCK, NOTICE_DELAY);
 
         Job job = new Job();
         job.setId(10);
@@ -310,6 +321,61 @@ class ApplicationServiceAccessTest {
         @Test
         void aRecruiterHasNoApplications() {
             assertForbidden(() -> service.getMyApplications(PRIYA, 0, 20));
+        }
+    }
+
+    // ------------------------------------------------------------ delayed rejection notice
+    @Nested
+    class RejectionNotice {
+
+        /** Rahul's application (#100), as if its stage changed from previous to stage this long ago. */
+        private void rahulsApplication(String previous, String stage, Duration ago) {
+            Application app = applications.findById(100).orElseThrow();
+            app.setPreviousStage(previous);
+            app.setStage(stage);
+            app.setStageChangedAt(NOW.minus(ago));
+        }
+
+        private String whatRahulSees() {
+            return service.getMyApplications(RAHUL, 0, 20).items().get(0).stage();
+        }
+
+        @Test
+        void rightAfterARejectionTheCandidateStillSeesTheStageBefore() {
+            rahulsApplication("SCREENING", "REJECTED", Duration.ofHours(1));
+            assertEquals("SCREENING", whatRahulSees());
+        }
+
+        @Test
+        void afterTheDelayTheRejectionIsShown() {
+            rahulsApplication("SCREENING", "REJECTED", NOTICE_DELAY);
+            assertEquals("REJECTED", whatRahulSees()); // exactly at the delay: shown
+            rahulsApplication("SCREENING", "REJECTED", NOTICE_DELAY.minusSeconds(1));
+            assertEquals("SCREENING", whatRahulSees()); // one second before: not yet
+        }
+
+        @Test
+        void goodNewsIsShownAtOnce() {
+            rahulsApplication("SCREENING", "INTERVIEW", Duration.ZERO);
+            assertEquals("INTERVIEW", whatRahulSees());
+        }
+
+        @Test
+        void rejectingRecordsTheStageBeforeAndTellsTheRecruiterWhenTheCandidateWillSeeIt() {
+            ApplicationResponse rejected = service.updateStage(100, "REJECTED", PRIYA);
+
+            assertEquals("REJECTED", rejected.stage()); // the recruiter sees their decision at once
+            assertEquals(NOW.plus(NOTICE_DELAY).toInstant(ZoneOffset.UTC), rejected.rejectionShownToCandidateAt());
+            Application saved = applications.findById(100).orElseThrow();
+            assertEquals("SCREENING", saved.getPreviousStage());
+            assertEquals(NOW, saved.getStageChangedAt());
+            assertEquals("SCREENING", whatRahulSees());
+        }
+
+        @Test
+        void otherStagesCarryNoNoticeTime() {
+            Instant none = service.updateStage(100, "INTERVIEW", PRIYA).rejectionShownToCandidateAt();
+            assertEquals(null, none);
         }
     }
 

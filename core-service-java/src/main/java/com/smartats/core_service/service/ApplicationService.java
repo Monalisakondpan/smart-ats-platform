@@ -31,6 +31,10 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -58,19 +62,27 @@ public class ApplicationService {
 
     // Shared folder so both Java and Python can read uploaded PDFs
     private final Path uploadDir;
+    private final Clock clock;
+    /** How long after a rejection the candidate starts to see it (see stageShownToCandidate). */
+    private final Duration rejectionNoticeDelay;
 
     public ApplicationService(ApplicationRepository applicationRepository,
                               JobRepository jobRepository,
                               UserRepository userRepository,
                               RabbitTemplate rabbitTemplate,
                               AtsMetrics metrics,
-                              @Value("${app.upload-dir}") String uploadDirPath) throws IOException {
+                              @Value("${app.upload-dir}") String uploadDirPath,
+                              Clock clock,
+                              @Value("${app.candidate.rejection-notice-delay:48h}") Duration rejectionNoticeDelay)
+            throws IOException {
         this.applicationRepository = applicationRepository;
         this.jobRepository = jobRepository;
         this.userRepository = userRepository;
         this.rabbitTemplate = rabbitTemplate;
         this.metrics = metrics;
         this.uploadDir = Paths.get(uploadDirPath).toAbsolutePath().normalize();
+        this.clock = clock;
+        this.rejectionNoticeDelay = rejectionNoticeDelay;
         Files.createDirectories(this.uploadDir);
     }
 
@@ -117,6 +129,7 @@ public class ApplicationService {
             app.setCandidateId(candidateId);
             app.setResumeFilePath(storedName);
             app.setStage("APPLIED");
+            app.setStageChangedAt(LocalDateTime.now(clock));
             saved = applicationRepository.save(app);
         } catch (RuntimeException e) {
             Files.deleteIfExists(targetPath);
@@ -158,6 +171,8 @@ public class ApplicationService {
 
         String target = StageRules.requireValidTransition(app.getStage(), nextStage);
         log.info("Application {} moved {} -> {}", app.getId(), app.getStage(), target);
+        app.setPreviousStage(app.getStage());
+        app.setStageChangedAt(LocalDateTime.now(clock));
         app.setStage(target);
         Application saved = applicationRepository.save(app);
         metrics.stageChanged(target);
@@ -183,6 +198,7 @@ public class ApplicationService {
             jobsById.put(job.getId(), job);
         }
 
+        LocalDateTime now = LocalDateTime.now(clock);
         List<MyApplicationResponse> result = new ArrayList<>();
         for (Application app : applications) {
             Job job = jobsById.get(app.getJobId());
@@ -191,7 +207,7 @@ public class ApplicationService {
                     app.getJobId(),
                     job == null ? null : job.getTitle(),
                     job == null ? null : job.getStatus(),
-                    app.getStage(),
+                    stageShownToCandidate(app, now),
                     app.getAppliedAt()));
         }
         return PageResponse.of(applications, result);
@@ -278,7 +294,29 @@ public class ApplicationService {
         }
     }
 
-    private static ApplicationResponse toResponse(Application app, User candidate) {
+    /**
+     * The stage a CANDIDATE sees. Good news (interview, offer) shows at once. A rejection only shows
+     * rejectionNoticeDelay after the recruiter's decision, so it does not arrive minutes after
+     * applying; until then the candidate sees the stage before it. Worked out when they look, so no
+     * scheduled job is needed, and the recruiter's decision is saved (and visible to them) at once.
+     */
+    String stageShownToCandidate(Application app, LocalDateTime now) {
+        LocalDateTime shownFrom = rejectionShownFrom(app);
+        if (shownFrom == null || !now.isBefore(shownFrom)) {
+            return app.getStage();
+        }
+        return app.getPreviousStage() == null ? "APPLIED" : app.getPreviousStage();
+    }
+
+    /** When a rejection becomes visible to the candidate; null when the stage is not REJECTED. */
+    private LocalDateTime rejectionShownFrom(Application app) {
+        if (!"REJECTED".equals(app.getStage()) || app.getStageChangedAt() == null) {
+            return null;
+        }
+        return app.getStageChangedAt().plus(rejectionNoticeDelay);
+    }
+
+    private ApplicationResponse toResponse(Application app, User candidate) {
         List<String> skills = app.getExtractedSkills() == null
                 ? new ArrayList<>()
                 : new ArrayList<>(app.getExtractedSkills());
@@ -292,7 +330,12 @@ public class ApplicationService {
                 app.getParseStatus(),
                 app.getMatchScore(),
                 skills,
-                app.getAppliedAt()
+                app.getAppliedAt(),
+                toInstant(rejectionShownFrom(app))
         );
+    }
+
+    private Instant toInstant(LocalDateTime time) {
+        return time == null ? null : time.atZone(clock.getZone()).toInstant();
     }
 }
