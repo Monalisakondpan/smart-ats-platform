@@ -219,4 +219,14 @@ restarting `core-service` releases its connections.
   docker run --rm -v "$PWD/monitoring:/m:ro" -w /m --entrypoint /bin/promtool prom/prometheus:v3.7.3 test rules alerts.test.yml
   ```
   Then run `docker compose restart prometheus`. CI runs the same tests on every pull request.
+- **Changing the database password:** Postgres stores the password *inside* the database. `POSTGRES_PASSWORD` in `.env` is only read when a new, empty database is created. To change it on an existing one:
+  1. Put the new value in `.env` as `POSTGRES_PASSWORD`.
+  2. Change it inside the database:
+     ```sh
+     docker exec -it ats-postgres psql -U ats_admin -d smart_ats_db -c "ALTER USER ats_admin WITH PASSWORD '<new password>';"
+     ```
+  3. Run `docker compose up -d`. The services restart with the new value.
+
+  Do not test a password from inside the Postgres container: connections from 127.0.0.1 there are trusted without one. Test from another container instead (`docker run --rm --network smart-ats-platform_ats-network -e PGPASSWORD=... postgres:17-alpine psql -h postgres -U ats_admin -d smart_ats_db -c "select 1"`).
+- **Changing the RabbitMQ password:** update `RABBITMQ_PASSWORD` in `.env`, then run `docker exec ats-rabbitmq rabbitmqctl change_password ats_admin '<new password>'` and `docker compose up -d`.
 - **Alerts are shown, not sent.** They appear at http://localhost:9090/alerts and as "Alerts firing" on the dashboard. Sending them by email or webhook is planned for Phase 6.

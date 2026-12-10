@@ -108,8 +108,10 @@ jobs:
       # Proves every Dockerfile still works. Images are built, not published.
       - run: docker compose build
         env:
-          # compose refuses to run without it (no default password); CI only builds images, never starts Grafana
+          # compose refuses to run without these (no default passwords); CI only builds images, starts nothing
           GRAFANA_ADMIN_PASSWORD: ci-build-only
+          POSTGRES_PASSWORD: ci-build-only
+          RABBITMQ_PASSWORD: ci-build-only
 
   monitoring:
     name: Monitoring (Prometheus config, alert tests, dashboard)

@@ -86,12 +86,12 @@ DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = int(os.getenv("DB_PORT", "5433"))
 DB_NAME = os.getenv("DB_NAME", "smart_ats_db")
 DB_USER = os.getenv("DB_USER", "ats_admin")
-DB_PASSWORD = os.getenv("DB_PASSWORD", "ats_password123")
+DB_PASSWORD = os.getenv("DB_PASSWORD", "")  # no default in code: docker-compose passes it from .env
 
 MQ_HOST = os.getenv("MQ_HOST", "localhost")
 MQ_PORT = int(os.getenv("MQ_PORT", "5672"))
 MQ_USER = os.getenv("MQ_USER", "ats_admin")
-MQ_PASSWORD = os.getenv("MQ_PASSWORD", "ats_password123")
+MQ_PASSWORD = os.getenv("MQ_PASSWORD", "")
 
 UPLOADS_DIR = Path(
     os.getenv("UPLOADS_DIR", Path(__file__).resolve().parent.parent / "uploads")

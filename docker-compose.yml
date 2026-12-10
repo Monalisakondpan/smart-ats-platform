@@ -16,9 +16,9 @@ services:
     environment:
       POSTGRES_DB: smart_ats_db
       POSTGRES_USER: ats_admin
-      POSTGRES_PASSWORD: ats_password123
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?} # from .env, never in git
     ports:
-      - "5433:5432" # also reachable from your PC, for running a service outside Docker
+      - "127.0.0.1:5433:5432" # this computer only (for running a service outside Docker)
     volumes:
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
       - postgres_data:/var/lib/postgresql/data
@@ -36,10 +36,15 @@ services:
     container_name: ats-rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ats_admin
-      RABBITMQ_DEFAULT_PASS: ats_password123
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?} # from .env, never in git
     ports:
-      - "5672:5672"
-      - "15672:15672" # RabbitMQ admin page: http://localhost:15672
+      - "127.0.0.1:5672:5672" # this computer only
+      - "127.0.0.1:15672:15672" # RabbitMQ admin page: http://localhost:15672
+    # Queued resumes are saved here, so they survive the container being recreated.
+    # RabbitMQ keeps its data per node name, so the hostname must stay the same.
+    hostname: ats-rabbitmq
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -57,7 +62,9 @@ services:
     environment:
       DB_HOST: postgres # containers find each other by service name
       DB_PORT: "5432" # the port INSIDE the network (5433 is only for your PC)
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       MQ_HOST: rabbitmq
+      MQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
       # Optional: put JWT_SECRET=... (32+ characters) in a .env file next to this one,
       # so logins survive a restart. Empty = a random key on every start.
       JWT_SECRET: ${JWT_SECRET:-}
@@ -88,7 +95,9 @@ services:
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}
       MQ_HOST: rabbitmq
+      MQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
       LOG_FORMAT: json # one JSON object per log line, same field names as Java
     # NO "ports:" on purpose. Only other containers can reach it; the browser never needs it.
     # This keeps its unauthenticated /api/rankings endpoint off the outside network.
@@ -199,6 +208,7 @@ services:
 
 volumes:
   postgres_data:
+  rabbitmq_data: # queued resumes
   prometheus_data:
   grafana_data:
   resume_uploads: # shared by Java (writes) and Python (reads)
