@@ -19,7 +19,7 @@ function fakeServer(routes) {
   const calls = [];
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     const path = url.replace(/^.*\/api/, '');
-    calls.push({ path, method: options.method || 'GET', headers: options.headers || {} });
+    calls.push({ path, method: options.method || 'GET', headers: options.headers || {}, body: options.body });
     const [status, body] = routes[path] ?? [404, { error: 'not found' }];
     return { ok: status < 400, status, json: async () => body };
   }));
@@ -123,5 +123,37 @@ describe('Candidate portal', () => {
     expect(login.method).toBe('POST');
     expect(login.headers['X-Requested-With']).toBe('XMLHttpRequest');
     expect(calls.filter((c) => c.method === 'GET').every((c) => !c.headers['X-Requested-With'])).toBe(true);
+  });
+  it('a wrong password deletes nothing, and the error is announced', async () => {
+    fakeServer({ ...loggedIn, '/auth/delete-account': [401, { error: 'Invalid email or password.' }] });
+    render(<App />);
+    const zone = (await screen.findByRole('heading', { name: 'Delete my account' })).closest('section');
+    await userEvent.click(within(zone).getByRole('button', { name: 'Delete my account…' }));
+    // The password field gets the focus, and it is described by the warning.
+    const field = within(zone).getByLabelText('Enter your password to confirm');
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute('aria-describedby')).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+
+    await userEvent.type(field, 'not-my-password');
+    await userEvent.click(within(zone).getByRole('button', { name: 'Permanently delete my account' }));
+    expect((await within(zone).findByRole('alert')).textContent).toContain('Invalid email or password.');
+    expect(screen.getByRole('button', { name: 'Log out' })).toBeTruthy(); // still logged in
+  });
+
+  it('deleting the account sends the password and returns to the logged-out page', async () => {
+    const calls = fakeServer({ ...loggedIn, '/auth/delete-account': [204, null] });
+    render(<App />);
+    const zone = (await screen.findByRole('heading', { name: 'Delete my account' })).closest('section');
+    await userEvent.click(within(zone).getByRole('button', { name: 'Delete my account…' }));
+    await userEvent.type(within(zone).getByLabelText('Enter your password to confirm'), 'ChangeMe123!');
+    await userEvent.click(within(zone).getByRole('button', { name: 'Permanently delete my account' }));
+
+    expect((await screen.findByRole('status')).textContent).toContain('Your account and all your data have been deleted.');
+    expect(screen.getByRole('heading', { name: 'Log in to apply' })).toBeTruthy();
+    const call = calls.find((c) => c.path === '/auth/delete-account');
+    expect(call.method).toBe('POST');
+    expect(call.headers['X-Requested-With']).toBe('XMLHttpRequest');
+    expect(JSON.parse(call.body)).toEqual({ password: 'ChangeMe123!' });
   });
 });

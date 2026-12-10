@@ -176,7 +176,7 @@ workers_lock = threading.Lock()
 RESUMES_PROCESSED = Counter(
     "ats_resumes_processed",  # published as ats_resumes_processed_total
     "Resume messages handled, by outcome",
-    ["outcome"],  # done | no_text (scanned PDF) | failed | retried
+    ["outcome"],  # done | no_text (scanned PDF) | failed | retried | deleted (account erased)
 )
 PROCESSING_SECONDS = Histogram(
     "ats_resume_processing_seconds",
@@ -185,7 +185,7 @@ PROCESSING_SECONDS = Histogram(
 )
 # Create every outcome at 0 now. A counter that first appears already at 1 has no earlier value
 # to compare with, so Prometheus' increase() would miss that first resume.
-for _outcome in ("done", "no_text", "failed", "retried"):
+for _outcome in ("done", "no_text", "failed", "retried", "deleted"):
     RESUMES_PROCESSED.labels(outcome=_outcome)
 
 
@@ -227,6 +227,17 @@ EMBEDDING_SECONDS = Histogram(
 
 class PermanentError(Exception):
     """Retrying will never help (bad file, missing job, bad message)."""
+
+
+class ApplicationGone(Exception):
+    """The application was deleted (the candidate erased their account) while its message waited.
+    Nothing is broken and there is nothing to score: drop the message quietly, do not park it."""
+
+
+def application_exists(application_id: int) -> bool:
+    with db_cursor() as cur:
+        cur.execute("SELECT 1 FROM applications WHERE id = %s;", (application_id,))
+        return cur.fetchone() is not None
 
 
 # ---------------------------------------------------------------- database
@@ -308,7 +319,14 @@ def process_resume_event(payload: dict) -> str:
     except (KeyError, TypeError, ValueError) as exc:
         raise PermanentError(f"Bad message shape: {exc}") from exc
 
-    pdf_path = resume_path(resume_file)
+    try:
+        pdf_path = resume_path(resume_file)
+    except PermanentError:
+        # A missing file is a real problem, unless the whole application was deleted with it.
+        # (Only checked on this rare path, so a normal resume costs no extra query.)
+        if not application_exists(application_id):
+            raise ApplicationGone(f"Application #{application_id} was deleted") from None
+        raise
 
     log.info("Processing application #%s -> %s", application_id, resume_file)
 
@@ -345,8 +363,8 @@ def process_resume_event(payload: dict) -> str:
             """,
             (score, matched_skills, parse_status, has_text, has_text, has_text, application_id),
         )
-        if cur.rowcount == 0:
-            raise PermanentError(f"Application #{application_id} not found")
+        if cur.rowcount == 0:  # deleted between reading the file and saving the score
+            raise ApplicationGone(f"Application #{application_id} was deleted")
 
         # Put it on the AI worker's to-do list, in the same transaction as the score. Scoring
         # never waits for the model: that happens later, at the pace the model service allows.
@@ -456,6 +474,12 @@ def _handle_message(channel, method, headers: dict, body: bytes) -> None:
         payload = json.loads(body.decode("utf-8"))
         with PROCESSING_SECONDS.time():  # recorded even when it fails
             parse_status = process_resume_event(payload)
+
+    except ApplicationGone as exc:
+        # Not a failure: the candidate deleted their data. Never mark_failed (there is no row).
+        log.info("Skipping message: %s", exc)
+        RESUMES_PROCESSED.labels(outcome="deleted").inc()
+        channel.basic_ack(delivery_tag=method.delivery_tag)
 
     except (PermanentError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         # Can never succeed (bad file, missing job, bad message): park it at once.

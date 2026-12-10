@@ -12,7 +12,7 @@ agreements with the providers below.
 
 | Data | Where | Who can see it | Kept for |
 |---|---|---|---|
-| Name, email, role | `users` | The person; a recruiter sees a candidate's name and email only for applications to **their own** jobs | Until the account is deleted (see gaps) |
+| Name, email, role | `users` | The person; a recruiter sees a candidate's name and email only for applications to **their own** jobs | Until the candidate deletes their account (see below) |
 | Password | `users.password_hash` | Nobody: a bcrypt hash, never the password | As above |
 | Resume PDF | Docker volume `resume_uploads`, under a random file name | The candidate, and the recruiter of that job | As long as the application |
 | Skills found, score, stage | `applications` | Recruiter: all; candidate: their stage (a rejection only after the notice delay) | As long as the application |
@@ -46,22 +46,41 @@ With no `LLM_API_KEY`, nothing is sent to any LLM provider; scoring, pipeline an
   404 as "does not exist"; candidates never see AI analyses or other people.
 - **Storage limitation:** finished notifications are deleted after 30 days; AI data and search
   passages go with their application.
+- **Right to erasure:** a candidate can delete their account and everything made from it.
 - **Security:** bcrypt passwords, HttpOnly + SameSite cookies, CSRF header, rate-limited login,
   secrets only in `.env`, databases and queues reachable only from this computer.
 
+## Deleting my data (right to erasure)
+
+A candidate can erase their account from the portal ("Delete my account", then their password again).
+`POST /api/auth/delete-account` then:
+
+1. re-checks the password with the login check itself, so the same rate limit (429 after 5 wrong
+   passwords) applies, and a laptop someone left logged in is not enough;
+2. in **one transaction**, deletes their applications and their user row. Every table made from an
+   application (`ai_analyses`, `resume_chunks`, `search_index_queue`, `ai_suggestions`,
+   `outbox_events`) is `ON DELETE CASCADE`, so the database removes those rows itself;
+3. after the commit, deletes their resume files (only inside the uploads folder);
+4. clears the login cookie. An old copy of the cookie is useless: the user no longer exists;
+5. logs one line with the user id and counts only, and counts `ats_accounts_deleted_total`.
+
+A resume still waiting in RabbitMQ when this happens is **skipped quietly** by the scorer (outcome
+`deleted`), instead of being parked as a failure and raising an alert.
+
+Recruiter accounts cannot be deleted this way (403): their jobs hold other people's applications, so
+that is an administrator's job. **Not covered:** emails already delivered to the candidate's inbox,
+and data the LLM provider may keep under its own terms (gap 4).
+
 ## Known gaps
 
-1. **No account deletion.** A candidate cannot delete their account or a single application, and
-   nothing removes their resume file. Needed: a "delete my data" action that removes the user, their
-   applications (AI data and passages follow by cascade), resume files and outbox rows.
-2. **No retention for applications.** Applications and resumes are kept indefinitely, even for
+1. **No retention for applications.** Applications and resumes are kept indefinitely, even for
    closed jobs. Needed: a policy such as "delete 12 months after the job closes", run nightly like
    the outbox clean-up.
-3. **No consent step.** The application form does not tell the candidate that their resume is
+2. **No consent step.** The application form does not tell the candidate that their resume is
    analysed by an outside AI provider, or ask them to agree.
-4. **Encryption.** Locally the API runs over plain HTTP and the database volume is not encrypted.
+3. **Encryption.** Locally the API runs over plain HTTP and the database volume is not encrypted.
    Production needs TLS everywhere and encrypted storage and backups (there are no backups yet).
-5. **The LLM provider's own retention** is governed by its terms; check them, and prefer a
+4. **The LLM provider's own retention** is governed by its terms; check them, and prefer a
    zero-retention option, before real data is sent.
 
 ## How this was checked
@@ -73,3 +92,6 @@ With no `LLM_API_KEY`, nothing is sent to any LLM provider; scoring, pipeline an
 - Tests: no email address in any request to the model (`ApplicationFlowIT`); contact details
   redacted (`resume-engine-python` tests); webhook without name or email (`NotificationsTest`); the
   nightly clean-up deletes only finished rows older than 30 days, against real Postgres.
+- Account deletion (`ApplicationFlowIT`): after it, no row for the application is left in any of the
+  six tables, the resume file is gone, the old cookie gets 401, the login fails, and another
+  candidate's application and file are untouched. Checked that the test fails if the files are kept.
