@@ -4,6 +4,10 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Alert rules (tested by monitoring/alerts.test.yml). See them firing at http://localhost:9090/alerts
+rule_files:
+  - /etc/prometheus/alerts.yml
+
 scrape_configs:
   - job_name: core-service # Java: API response times, logins, uploads, stage changes, DB pool
     metrics_path: /actuator/prometheus

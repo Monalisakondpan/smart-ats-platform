@@ -1,0 +1,125 @@
+# Alert rules. Prometheus checks each rule every 15s; an alert FIRES when its condition stays
+# true for the whole "for" time (so a one-second blip does not wake anyone).
+#
+#   severity: critical = users are affected now, act immediately
+#   severity: warning  = something is degrading, act within working hours
+#
+# Every alert links to its section in docs/runbook.md: what it means, how to check, how to fix.
+# Tested with "promtool test rules monitoring/alerts.test.yml" (also run in CI).
+
+groups:
+  - name: availability
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~"core-service|resume-engine|rabbitmq"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} is down"
+          description: "Prometheus has not been able to reach {{ $labels.job }} for over 1 minute."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#servicedown
+
+      - alert: HighApiErrorRate
+        expr: |
+          (sum(rate(http_server_requests_seconds_count{status=~"5..",uri!~"/actuator.*"}[5m])) or vector(0))
+            / sum(rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of API requests are failing"
+          description: "{{ $value | humanizePercentage }} of API requests returned a server error (5xx) over the last 5 minutes."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#highapierrorrate
+
+      - alert: SlowApi
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*"}[5m]))) > 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API is slow (p95 above 2s)"
+          description: "95% of API requests take up to {{ $value | humanizeDuration }}."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#slowapi
+
+  - name: resume-scoring
+    rules:
+      - alert: ScoringStalled
+        # Resumes are waiting AND none was processed in 10 minutes: the worker is stuck or gone.
+        expr: |
+          sum(rabbitmq_queue_messages_ready{queue="resume.parse.queue"}) > 0
+            and on() (sum(increase(ats_resumes_processed_total[10m])) or vector(0)) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Resumes are waiting but none is being scored"
+          description: "{{ $value }} resume(s) waiting in resume.parse.queue and nothing processed for 10+ minutes."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#scoringstalled
+
+      - alert: ResumeQueueBacklog
+        expr: sum(rabbitmq_queue_messages_ready{queue="resume.parse.queue"}) > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Resume queue is backing up"
+          description: "{{ $value }} resumes waiting for 10+ minutes: scoring is slower than uploads."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#resumequeuebacklog
+
+      - alert: ResumesParkedAsFailed
+        expr: sum(rabbitmq_queue_messages_ready{queue="resume.parse.failed"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Resumes could not be scored and need a person"
+          description: "{{ $value }} message(s) in resume.parse.failed."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#resumesparkedasfailed
+
+      - alert: ResumesNotQueued
+        # Java saved the application but could not hand it to RabbitMQ (marked FAILED).
+        expr: sum(increase(ats_applications_queue_failures_total[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Uploads could not be sent for scoring"
+          description: "{{ $value | printf \"%.0f\" }} upload(s) in the last 10 minutes were saved but not queued."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#resumesnotqueued
+
+  - name: security
+    rules:
+      - alert: PossiblePasswordGuessing
+        expr: sum(increase(ats_logins_total{outcome="failure"}[10m])) > 20
+        labels:
+          severity: warning
+        annotations:
+          summary: "Unusually many failed logins"
+          description: "{{ $value | printf \"%.0f\" }} failed logins in the last 10 minutes."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#possiblepasswordguessing
+
+  - name: resources
+    rules:
+      - alert: JavaHeapNearlyFull
+        # Some memory pools report max = -1 ("no limit"); only real limits are added up.
+        expr: |
+          sum(jvm_memory_used_bytes{job="core-service",area="heap"})
+            / sum(jvm_memory_max_bytes{job="core-service",area="heap"} > 0) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Java service is using over 90% of its memory"
+          description: "Heap use is at {{ $value | humanizePercentage }} for 10+ minutes."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#javaheapnearlyfull
+
+      - alert: DatabasePoolExhausted
+        expr: sum(hikaricp_connections_pending{job="core-service"}) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Requests are waiting for a database connection"
+          description: "{{ $value }} request(s) waiting for a free database connection for 5+ minutes."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#databasepoolexhausted

@@ -1,0 +1,146 @@
+# Unit tests for the alert rules: fake metric histories in, expected alerts out.
+# Run: promtool test rules monitoring/alerts.test.yml   (CI runs it on every pull request)
+# Values like "0+5x20" mean: start at 0, add 5 every interval, 20 times.
+
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A service stops answering at minute 2. A short blip must NOT alert; a real outage must.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="resume-engine", instance="resume-engine:8000"}'
+        values: "1 1 0 0 0 0"
+      - series: 'up{job="core-service", instance="core-service:8081"}'
+        values: "1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ServiceDown
+        exp_alerts: [] # down for less than 1 minute: still pending
+      - eval_time: 4m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: resume-engine, instance: "resume-engine:8000" }
+            exp_annotations:
+              summary: "resume-engine is down"
+              description: "Prometheus has not been able to reach resume-engine for over 1 minute."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#servicedown
+
+  # Resumes wait in the queue and the processed counter never moves: the worker is stuck.
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_queue_messages_ready{queue="resume.parse.queue"}'
+        values: "3x20"
+      - series: 'ats_resumes_processed_total{outcome="done"}'
+        values: "7x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ScoringStalled
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Resumes are waiting but none is being scored"
+              description: "3 resume(s) waiting in resume.parse.queue and nothing processed for 10+ minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#scoringstalled
+
+  # Same queue length, but resumes ARE being processed: busy, not stuck. No alert.
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_queue_messages_ready{queue="resume.parse.queue"}'
+        values: "3x20"
+      - series: 'ats_resumes_processed_total{outcome="done"}'
+        values: "0+2x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ScoringStalled
+        exp_alerts: []
+
+  # A resume is parked in the failed queue.
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_queue_messages_ready{queue="resume.parse.failed"}'
+        values: "0 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ResumesParkedAsFailed
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Resumes could not be scored and need a person"
+              description: "1 message(s) in resume.parse.failed."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#resumesparkedasfailed
+
+  # 3 failed logins a minute (30 in 10 minutes) looks like guessing; 1 a minute does not.
+  - interval: 1m
+    input_series:
+      - series: 'ats_logins_total{outcome="failure"}'
+        values: "0+3x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PossiblePasswordGuessing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Unusually many failed logins"
+              description: "30 failed logins in the last 10 minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#possiblepasswordguessing
+  - interval: 1m
+    input_series:
+      - series: 'ats_logins_total{outcome="failure"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PossiblePasswordGuessing
+        exp_alerts: []
+
+  # 10% of API requests fail with 500 for several minutes.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{uri="/api/applications",status="201"}'
+        values: "0+90x20"
+      - series: 'http_server_requests_seconds_count{uri="/api/applications",status="500"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HighApiErrorRate
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "More than 5% of API requests are failing"
+              description: "10% of API requests returned a server error (5xx) over the last 5 minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#highapierrorrate
+
+  # Only 4xx (wrong password, not allowed): normal user mistakes, never an error alert.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{uri="/api/auth/login",status="200"}'
+        values: "0+50x20"
+      - series: 'http_server_requests_seconds_count{uri="/api/auth/login",status="401"}'
+        values: "0+50x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HighApiErrorRate
+        exp_alerts: []
+
+  # Heap at 95% of its real limit. The pool reporting max = -1 ("no limit") must be ignored.
+  - interval: 1m
+    input_series:
+      - series: 'jvm_memory_used_bytes{job="core-service",area="heap",id="G1 Old Gen"}'
+        values: "900x20"
+      - series: 'jvm_memory_used_bytes{job="core-service",area="heap",id="G1 Eden Space"}'
+        values: "50x20"
+      - series: 'jvm_memory_max_bytes{job="core-service",area="heap",id="G1 Old Gen"}'
+        values: "1000x20"
+      - series: 'jvm_memory_max_bytes{job="core-service",area="heap",id="G1 Eden Space"}'
+        values: "-1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: JavaHeapNearlyFull
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Java service is using over 90% of its memory"
+              description: "Heap use is at 95% for 10+ minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#javaheapnearlyfull

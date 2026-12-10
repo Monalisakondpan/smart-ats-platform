@@ -118,6 +118,7 @@ services:
       - --storage.tsdb.retention.time=7d # keep a week of history
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     ports:
       - "127.0.0.1:9090:9090" # this computer only: Prometheus has no login of its own

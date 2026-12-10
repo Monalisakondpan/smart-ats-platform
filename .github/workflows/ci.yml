@@ -110,3 +110,20 @@ jobs:
         env:
           # compose refuses to run without it (no default password); CI only builds images, never starts Grafana
           GRAFANA_ADMIN_PASSWORD: ci-build-only
+
+  monitoring:
+    name: Monitoring (Prometheus config, alert tests, dashboard)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check Prometheus config and alert rules
+        run: >
+          docker run --rm -v "$PWD/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool
+          prom/prometheus:v3.7.3 check config /etc/prometheus/prometheus.yml
+      # Fake metric histories in, expected alerts (and their messages) out
+      - name: Alert rule unit tests
+        run: >
+          docker run --rm -v "$PWD/monitoring:/m:ro" -w /m --entrypoint /bin/promtool
+          prom/prometheus:v3.7.3 test rules alerts.test.yml
+      - name: Dashboard is valid JSON
+        run: python3 -m json.tool monitoring/grafana/dashboards/smart-ats-overview.json > /dev/null

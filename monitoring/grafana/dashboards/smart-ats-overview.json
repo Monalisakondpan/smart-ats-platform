@@ -8,7 +8,7 @@
   "editable": false,
   "refresh": "30s",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "time": {
     "from": "now-6h",
     "to": "now"
@@ -29,6 +29,67 @@
     },
     {
       "type": "stat",
+      "id": 23,
+      "title": "Alerts firing",
+      "description": "Alerts currently firing (see http://localhost:9090/alerts). Each alert links to its runbook section in docs/runbook.md.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "type": "stat",
       "id": 2,
       "title": "Services up",
       "description": "How many of the 3 back-end services Prometheus can reach (Java API, Python scorer, RabbitMQ). Anything below 3 means one is down.",
@@ -38,8 +99,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 0,
+        "w": 3,
+        "x": 3,
         "y": 1
       },
       "fieldConfig": {
@@ -100,7 +161,7 @@
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 4,
+        "x": 6,
         "y": 1
       },
       "fieldConfig": {
@@ -165,8 +226,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 8,
+        "w": 3,
+        "x": 10,
         "y": 1
       },
       "fieldConfig": {
@@ -232,7 +293,7 @@
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 12,
+        "x": 13,
         "y": 1
       },
       "fieldConfig": {
@@ -296,8 +357,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 16,
+        "w": 3,
+        "x": 17,
         "y": 1
       },
       "fieldConfig": {
@@ -977,7 +1038,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(jvm_memory_max_bytes{job=\"core-service\",area=\"heap\"})",
+          "expr": "sum(jvm_memory_max_bytes{job=\"core-service\",area=\"heap\"} > 0)",
           "legendFormat": "max"
         }
       ]
