@@ -80,6 +80,13 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.groq.com/openai/v1}
       LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-20b}
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-low}
+      # Notifications (docs/integrations.md). Emails go to Mailpit, which keeps them: nothing leaves.
+      SPRING_MAIL_HOST: mailpit
+      SPRING_MAIL_PORT: "1025"
+      PORTAL_URL: http://localhost:5173
+      # Optional webhook: every stage change is POSTed here, signed with WEBHOOK_SECRET (16+ characters).
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash # one JSON object per log line
     ports:
       - "8080:8080" # the browser calls the API here
@@ -96,6 +103,26 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ats-network
+
+  # A test mail server: it accepts every email and keeps it, so nothing reaches a real inbox.
+  # Read them at http://localhost:8025 (this computer only).
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    container_name: ats-mailpit
+    environment:
+      MP_MAX_MESSAGES: "5000" # keep the newest 5,000
+    ports:
+      - "127.0.0.1:8025:8025" # web page; SMTP (1025) stays inside the Docker network
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
     networks:
       - ats-network

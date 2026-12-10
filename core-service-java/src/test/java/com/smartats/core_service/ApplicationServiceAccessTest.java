@@ -7,6 +7,7 @@ import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.model.User;
+import com.smartats.core_service.notification.StageChangeNotifier;
 import com.smartats.core_service.observability.AtsMetrics;
 import com.smartats.core_service.repository.ApplicationRepository;
 import com.smartats.core_service.repository.JobRepository;
@@ -83,6 +84,7 @@ class ApplicationServiceAccessTest {
     RabbitTemplate rabbit;
     SimpleMeterRegistry registry; // in-memory metrics, so tests can read the counters
     ApplicationService service;
+    StageChangeNotifier notifier;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -91,8 +93,9 @@ class ApplicationServiceAccessTest {
         users = mock(UserRepository.class);
         rabbit = mock(RabbitTemplate.class);
         registry = new SimpleMeterRegistry();
-        service = new ApplicationService(applications, jobs, users, rabbit, new AtsMetrics(registry), uploads.toString(),
-                CLOCK, NOTICE_DELAY);
+        notifier = mock(StageChangeNotifier.class);
+        service = new ApplicationService(applications, jobs, users, rabbit, new AtsMetrics(registry), notifier,
+                uploads.toString(), CLOCK, NOTICE_DELAY);
 
         Job job = new Job();
         job.setId(10);
@@ -288,6 +291,7 @@ class ApplicationServiceAccessTest {
         void anotherRecruiterCannotMoveAStageAndNothingIsSaved() {
             assertNotFound(() -> service.updateStage(100, "REJECTED", ARJUN));
             verify(applications, never()).save(any());
+            verify(notifier, never()).stageChanged(any(), any(), any(), any()); // nobody is told anything
             assertEquals(0.0, registry.get("ats.stage.changes").tag("to", "REJECTED").counter().count()); // not counted
         }
 
@@ -295,6 +299,15 @@ class ApplicationServiceAccessTest {
         void theOwnerStillCannotSkipStages() {
             ApiException e = assertThrows(ApiException.class, () -> service.updateStage(100, "OFFER", PRIYA));
             assertEquals(HttpStatus.BAD_REQUEST, e.getStatus()); // SCREENING -> OFFER skips INTERVIEW
+            verify(notifier, never()).stageChanged(any(), any(), any(), any());
+        }
+
+        @Test
+        void aStageChangeQueuesItsNotificationsWithTheStageBefore() {
+            service.updateStage(100, "INTERVIEW", PRIYA);
+            ArgumentCaptor<Application> saved = ArgumentCaptor.forClass(Application.class);
+            verify(notifier).stageChanged(saved.capture(), eq("SCREENING"), any(Job.class), any());
+            assertEquals("INTERVIEW", saved.getValue().getStage());
         }
     }
 

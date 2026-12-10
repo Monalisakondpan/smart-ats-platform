@@ -202,3 +202,41 @@ tests:
               summary: "Java service is using over 90% of its memory"
               description: "Heap use is at 95% for 10+ minutes."
               runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#javaheapnearlyfull
+
+  # The mail server is down: email deliveries keep being rescheduled (1 a minute), none given up yet.
+  # Successful webhooks meanwhile must not trigger anything.
+  - interval: 1m
+    input_series:
+      - series: 'ats_notifications_total{channel="email",outcome="retry"}'
+        values: "0+1x30"
+      - series: 'ats_notifications_total{channel="webhook",outcome="sent"}'
+        values: "0+5x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: NotificationsRetrying
+        exp_alerts:
+          - exp_labels: { severity: warning, channel: email }
+            exp_annotations:
+              summary: "email notifications are failing and being retried"
+              description: "15 email deliveries failed and were rescheduled in the last 15 minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#notificationsretrying
+      - eval_time: 25m
+        alertname: NotificationsFailed
+        exp_alerts: []
+
+  # One webhook given up on (e.g. it answered 404): tell someone at once, and only for that channel.
+  - interval: 1m
+    input_series:
+      - series: 'ats_notifications_total{channel="webhook",outcome="failed"}'
+        values: "0 0 0 0 0 1 1 1 1 1"
+      - series: 'ats_notifications_total{channel="email",outcome="failed"}'
+        values: "0 0 0 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NotificationsFailed
+        exp_alerts:
+          - exp_labels: { severity: warning, channel: webhook }
+            exp_annotations:
+              summary: "webhook notifications failed for good"
+              description: "1 webhook notification(s) gave up in the last 30 minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#notificationsfailed

@@ -8,6 +8,7 @@ import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.model.User;
+import com.smartats.core_service.notification.StageChangeNotifier;
 import com.smartats.core_service.observability.AtsMetrics;
 import com.smartats.core_service.observability.RequestIdFilter;
 import com.smartats.core_service.repository.ApplicationRepository;
@@ -24,6 +25,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -63,6 +65,8 @@ public class ApplicationService {
     // Shared folder so both Java and Python can read uploaded PDFs
     private final Path uploadDir;
     private final Clock clock;
+    private final StageChangeNotifier notifier;
+
     /** How long after a rejection the candidate starts to see it (see stageShownToCandidate). */
     private final Duration rejectionNoticeDelay;
 
@@ -71,6 +75,7 @@ public class ApplicationService {
                               UserRepository userRepository,
                               RabbitTemplate rabbitTemplate,
                               AtsMetrics metrics,
+                              StageChangeNotifier notifier,
                               @Value("${app.upload-dir}") String uploadDirPath,
                               Clock clock,
                               @Value("${app.candidate.rejection-notice-delay:48h}") Duration rejectionNoticeDelay)
@@ -80,6 +85,7 @@ public class ApplicationService {
         this.userRepository = userRepository;
         this.rabbitTemplate = rabbitTemplate;
         this.metrics = metrics;
+        this.notifier = notifier;
         this.uploadDir = Paths.get(uploadDirPath).toAbsolutePath().normalize();
         this.clock = clock;
         this.rejectionNoticeDelay = rejectionNoticeDelay;
@@ -164,6 +170,7 @@ public class ApplicationService {
     }
 
     /** Only the recruiter who owns the job may move its applications. */
+    @Transactional // the stage change and its queued notifications are saved together, or not at all
     public ApplicationResponse updateStage(Integer applicationId, String nextStage, AuthUser recruiter) {
         Application app = applicationRepository.findById(applicationId)
                 .filter(found -> ownsJob(found.getJobId(), recruiter))
@@ -171,13 +178,15 @@ public class ApplicationService {
 
         String target = StageRules.requireValidTransition(app.getStage(), nextStage);
         log.info("Application {} moved {} -> {}", app.getId(), app.getStage(), target);
-        app.setPreviousStage(app.getStage());
+        String fromStage = app.getStage();
+        app.setPreviousStage(fromStage);
         app.setStageChangedAt(LocalDateTime.now(clock));
         app.setStage(target);
         Application saved = applicationRepository.save(app);
         metrics.stageChanged(target);
 
         User candidate = userRepository.findById(saved.getCandidateId()).orElse(null);
+        notifier.stageChanged(saved, fromStage, jobRepository.findById(saved.getJobId()).orElse(null), candidate);
         return toResponse(saved, candidate);
     }
 
@@ -235,6 +244,25 @@ public class ApplicationService {
             result.add(toResponse(app, usersById.get(app.getCandidateId())));
         }
         return PageResponse.of(applications, result);
+    }
+
+    /**
+     * Every candidate of one of my jobs as CSV, best match first (the same order and the same
+     * ownership check as the dashboard). Read a page at a time, so a big job never loads at once.
+     */
+    public String exportCandidatesCsv(Integer jobId, AuthUser recruiter) {
+        StringBuilder csv = new StringBuilder(CandidateCsv.HEADER);
+        int rank = 0;
+        for (int page = 0; ; page++) {
+            PageResponse<ApplicationResponse> batch =
+                    getRankedCandidatesForJob(jobId, recruiter, page, Paging.MAX_SIZE); // 404 if not mine
+            for (ApplicationResponse app : batch.items()) {
+                csv.append(CandidateCsv.row(++rank, app));
+            }
+            if (page + 1 >= batch.totalPages()) {
+                return csv.toString();
+            }
+        }
     }
 
     /**

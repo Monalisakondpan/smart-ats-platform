@@ -13,6 +13,7 @@ import com.smartats.core_service.service.ApplicationService;
 import com.smartats.core_service.service.Paging;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 @RestController
@@ -75,6 +77,23 @@ public class ApplicationController {
     }
 
     /** Recruiter who owns the job: the AI's reading of this resume (a suggestion, never a decision). */
+    @Operation(summary = "Export the candidates of one of my jobs as CSV (recruiter)",
+            description = "All candidates, best match first, for spreadsheets or other HR systems. "
+                    + "Another recruiter's job answers 404.")
+    @GetMapping(value = "/job/{jobId}/export", produces = "text/csv")
+    public ResponseEntity<byte[]> exportCandidates(@PathVariable Integer jobId,
+                                                   @AuthenticationPrincipal AuthUser recruiter) {
+        String csv = applicationService.exportCandidatesCsv(jobId, recruiter);
+        // The byte order mark makes Excel read the file as UTF-8 (names like "Zoë" stay intact).
+        byte[] body = ("\uFEFF" + csv).getBytes(StandardCharsets.UTF_8);
+        return ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename("job-" + jobId + "-candidates.csv").build().toString())
+                .header(HttpHeaders.CACHE_CONTROL, "no-store") // personal data: keep it out of caches
+                .body(body);
+    }
+
     @Operation(summary = "AI analysis of one application (recruiter)", description = "Per skill: FOUND with a quote from the resume, NOT_FOUND, or UNVERIFIED. A suggestion, not a decision.")
     @GetMapping("/{id}/ai-analysis")
     public AiAnalysisResponse getAiAnalysis(@PathVariable Integer id,

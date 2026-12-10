@@ -59,6 +59,21 @@ public class AtsMetrics {
             assistantToolCounter(tool, true);
             assistantToolCounter(tool, false);
         }
+        for (String channel : List.of("email", "webhook")) {
+            for (String outcome : List.of("sent", "retry", "failed")) {
+                notificationCounter(channel, outcome);
+            }
+        }
+    }
+
+    /** A notification delivery from the outbox: sent, will retry, or failed for good (fixed sets). */
+    public void notification(String channel, String outcome) {
+        notificationCounter(channel, outcome).increment();
+    }
+
+    private Counter notificationCounter(String channel, String outcome) {
+        return Counter.builder("ats.notifications").description("Outbox deliveries (email, webhook) by outcome")
+                .tag("channel", channel).tag("outcome", outcome).register(registry);
     }
 
     public void applicationSubmitted() {

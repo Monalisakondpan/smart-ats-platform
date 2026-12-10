@@ -43,5 +43,6 @@ every later request. Set `API_DOCS_ENABLED=false` to switch the docs off.
 | `service/` | Business rules: ownership checks, `StageRules` (the pipeline), suggestions, search |
 | `security/` | JWT cookie filter, login rate limiter, the password-hashing bulkhead |
 | `assistant/` | The agent loop, its tools, and the OpenAI-compatible model client |
+| `notification/` | The outbox: queues emails and webhooks with each stage change, delivers and retries them ([docs](../docs/integrations.md)) |
 | `observability/` | Business metrics and the request-id filter |
 | `admin/` | `java -jar app.jar create-recruiter "Name" email`: the only way to make a recruiter account |

@@ -35,6 +35,13 @@ command, with tests and CI on every pull request, logs, metrics, dashboards, ale
 - Search all their resumes by meaning and by words ("who has run Kubernetes in production?").
 - Ask the assistant questions in plain English. It looks things up with read-only tools.
 - Approve or decline the assistant's suggestions. Nothing moves until a recruiter approves.
+- Export a job's candidates as CSV.
+
+**Integrations**
+- Candidates get an email for an interview, an offer, or (after the same delay) a rejection.
+- A signed webhook tells other systems about every stage change.
+- Both go through an outbox: saved with the change, delivered in the background, retried
+  through outages ([docs/integrations.md](docs/integrations.md)).
 
 **Security**
 - Login with a JWT in an HttpOnly cookie, bcrypt passwords, CSRF header check.
@@ -112,6 +119,7 @@ optional: without it the AI analysis and the assistant are off, and everything e
 | http://localhost:8080/api | REST API |
 | http://localhost:8080/api/docs | **API documentation**: every endpoint, with a "Try it out" button |
 | http://localhost:3000 | Grafana dashboard (user `admin`, password from `.env`) |
+| http://localhost:8025 | Mailpit: every email the system sends lands here (nothing reaches real inboxes) |
 | http://localhost:9090 | Prometheus |
 | http://localhost:15672 | RabbitMQ admin |
 
@@ -177,6 +185,7 @@ docs/                    AI design, performance results, runbook
 | [docs/ai.md](docs/ai.md) | How each AI feature works, its guardrails, and what live testing changed |
 | [evals/RESULTS.md](evals/RESULTS.md) | How accurate the AI is, measured, and the decisions the numbers drove |
 | [docs/performance.md](docs/performance.md) | Load test results, the bottlenecks found and how they were fixed |
+| [docs/integrations.md](docs/integrations.md) | CSV export, candidate emails, the signed webhook, and the outbox that delivers them |
 | [docs/accessibility.md](docs/accessibility.md) | WCAG 2.1 AA: how it is checked, what the audit found and fixed, known gaps |
 | [docs/runbook.md](docs/runbook.md) | What each alert means, how to check it and how to fix it; maintenance tasks |
 

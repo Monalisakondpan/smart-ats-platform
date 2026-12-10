@@ -84,6 +84,17 @@ describe('App', () => {
     expect(text).not.toContain('Next →'); // everything fits on one page: no pager
   });
 
+  it('offers the candidates of the selected job as a CSV download', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([JOB], 0, 1, 10));
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([candidate(7, 'Rahul Verma')]));
+    await settle(fixture);
+    const link = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('a[download]');
+    expect(link?.textContent).toContain('Export CSV');
+    expect(link?.getAttribute('href')).toBe(`${API_BASE}/applications/job/1/export`);
+  });
+
   it('tells the recruiter when a rejection reaches the candidate', async () => {
     const fixture = await render();
     http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);

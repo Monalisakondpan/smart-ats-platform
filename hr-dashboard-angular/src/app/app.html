@@ -74,6 +74,10 @@
         @if (selectedJobId() !== null) {
           <div class="header-actions">
             <button (click)="showCandidatePage(candidatePage().page)" class="btn-refresh">↻ Refresh</button>
+            @if (candidatePage().totalItems > 0) {
+              <!-- A plain link: the browser sends the login cookie and saves the file itself. -->
+              <a class="btn-refresh" [href]="exportUrl(selectedJobId()!)" download>⬇ Export CSV</a>
+            }
             <button (click)="closeJob(selectedJobId()!)" class="btn-reject">Close Job</button>
           </div>
         }
