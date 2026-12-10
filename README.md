@@ -185,6 +185,7 @@ docs/                    AI design, performance results, runbook
 | [docs/ai.md](docs/ai.md) | How each AI feature works, its guardrails, and what live testing changed |
 | [evals/RESULTS.md](evals/RESULTS.md) | How accurate the AI is, measured, and the decisions the numbers drove |
 | [docs/performance.md](docs/performance.md) | Load test results, the bottlenecks found and how they were fixed |
+| [docs/privacy.md](docs/privacy.md) | What personal data is kept, who sees it, what goes to the AI provider, retention, known gaps |
 | [docs/integrations.md](docs/integrations.md) | CSV export, candidate emails, the signed webhook, and the outbox that delivers them |
 | [docs/accessibility.md](docs/accessibility.md) | WCAG 2.1 AA: how it is checked, what the audit found and fixed, known gaps |
 | [docs/runbook.md](docs/runbook.md) | What each alert means, how to check it and how to fix it; maintenance tasks |

@@ -146,6 +146,9 @@ class ApplicationFlowIT {
     private JsonMapper json;
 
     @Autowired
+    private com.smartats.core_service.notification.OutboxCleanup outboxCleanup;
+
+    @Autowired
     @Qualifier("requestMappingHandlerMapping")
     private RequestMappingHandlerMapping endpoints;
 
@@ -311,6 +314,24 @@ class ApplicationFlowIT {
 
         assertThat(newRecruiter().get(path).statusCode()).isEqualTo(404); // not their job
         assertThat(candidate.get(path).statusCode()).isEqualTo(403);    // candidates never see this list
+    }
+
+    @Test
+    void theNightlyCleanupDeletesOnlyOldFinishedNotifications() throws Exception {
+        int appId = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        LocalDateTime old = LocalDateTime.now().minusDays(40);
+        LocalDateTime recent = LocalDateTime.now().minusDays(2);
+        String insert = "INSERT INTO outbox_events (channel, application_id, payload, deliver_after, status, created_at)"
+                + " VALUES ('EMAIL', ?, CAST(? AS jsonb), ?, ?, ?)";
+        jdbc.update(insert, appId, "{\"case\":\"old sent\"}", old, "SENT", old);
+        jdbc.update(insert, appId, "{\"case\":\"old failed\"}", old, "FAILED", old);
+        jdbc.update(insert, appId, "{\"case\":\"old but still waiting\"}", LocalDateTime.now().plusDays(1), "PENDING", old);
+        jdbc.update(insert, appId, "{\"case\":\"recent sent\"}", recent, "SENT", recent);
+
+        assertThat(outboxCleanup.deleteOldNotifications()).isGreaterThanOrEqualTo(2);
+
+        assertThat(jdbc.queryForList("SELECT payload->>'case' FROM outbox_events WHERE application_id = ? ORDER BY id",
+                String.class, appId)).containsExactly("old but still waiting", "recent sent");
     }
 
     /** Emails Mailpit received for one address. */

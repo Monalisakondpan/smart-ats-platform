@@ -70,6 +70,17 @@ public class OutboxRepository {
                 .param("error", shorten(error)).param("id", id).update();
     }
 
+    /**
+     * Deletes finished rows (SENT or FAILED) created before {@code cutoff}: a sent email's payload holds
+     * the candidate's name and address, and there is no reason to keep it. PENDING rows are never
+     * deleted, not even old ones (a rejection email waiting out its notice delay is still needed).
+     */
+    public int deleteFinishedBefore(LocalDateTime cutoff) {
+        return jdbc.sql("DELETE FROM outbox_events WHERE status IN ('SENT', 'FAILED') AND created_at < :cutoff")
+                .param("cutoff", cutoff)
+                .update();
+    }
+
     private static String shorten(String error) {
         return error == null || error.length() <= 300 ? error : error.substring(0, 300);
     }

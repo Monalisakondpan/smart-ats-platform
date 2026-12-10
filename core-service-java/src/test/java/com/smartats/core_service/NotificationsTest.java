@@ -5,6 +5,7 @@ import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.model.User;
 import com.smartats.core_service.notification.EmailSender;
+import com.smartats.core_service.notification.OutboxCleanup;
 import com.smartats.core_service.notification.OutboxDispatcher;
 import com.smartats.core_service.notification.OutboxEvent;
 import com.smartats.core_service.notification.OutboxRepository;
@@ -215,6 +216,13 @@ class NotificationsTest {
         assertThat(List.of(1, 2, 3, 4, 8, 20).stream().map(OutboxDispatcher::backoff).toList())
                 .containsExactly(Duration.ofSeconds(30), Duration.ofMinutes(1), Duration.ofMinutes(2),
                         Duration.ofMinutes(4), Duration.ofHours(1), Duration.ofHours(1));
+    }
+
+    @Test
+    void theCleanupDeletesFinishedNotificationsOlderThanTheRetention() {
+        OutboxRepository outbox = mock(OutboxRepository.class);
+        when(outbox.deleteFinishedBefore(NOW.minusDays(30))).thenReturn(3);
+        assertThat(new OutboxCleanup(outbox, CLOCK, Duration.ofDays(30)).deleteOldNotifications()).isEqualTo(3);
     }
 
     // ------------------------------------------------------------------ email
