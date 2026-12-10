@@ -2,6 +2,7 @@ package com.smartats.core_service.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import com.smartats.core_service.dto.DeleteAccountRequest;
 import com.smartats.core_service.dto.LoginRequest;
 import com.smartats.core_service.dto.RegisterRequest;
 import com.smartats.core_service.dto.UserResponse;
@@ -10,6 +11,7 @@ import com.smartats.core_service.model.User;
 import com.smartats.core_service.security.AuthCookies;
 import com.smartats.core_service.security.AuthUser;
 import com.smartats.core_service.security.JwtService;
+import com.smartats.core_service.service.AccountDeletionService;
 import com.smartats.core_service.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
@@ -30,11 +32,14 @@ public class AuthController {
     private final AuthService authService;
     private final JwtService jwtService;
     private final AuthCookies authCookies;
+    private final AccountDeletionService accountDeletion;
 
-    public AuthController(AuthService authService, JwtService jwtService, AuthCookies authCookies) {
+    public AuthController(AuthService authService, JwtService jwtService, AuthCookies authCookies,
+                          AccountDeletionService accountDeletion) {
         this.authService = authService;
         this.jwtService = jwtService;
         this.authCookies = authCookies;
+        this.accountDeletion = accountDeletion;
     }
 
     @Operation(summary = "Create a candidate account", description = "Public sign-up always creates a CANDIDATE. Recruiters are created with the server command `create-recruiter`.")
@@ -60,6 +65,23 @@ public class AuthController {
     @Operation(summary = "Log out", description = "Clears the login cookie.")
     @PostMapping("/logout")
     public ResponseEntity<Void> logout() {
+        return ResponseEntity.noContent()
+                .header(HttpHeaders.SET_COOKIE, authCookies.clear())
+                .build();
+    }
+
+    @Operation(summary = "Delete my account and data",
+            description = "Candidates only. Asks for the password again (same rate limit as login). Permanently "
+                    + "deletes the account, every application, the AI analyses and search passages made from them, "
+                    + "pending emails and the resume files, then clears the login cookie. Cannot be undone.")
+    @PostMapping("/delete-account")
+    public ResponseEntity<Void> deleteAccount(@AuthenticationPrincipal AuthUser user,
+                                              @RequestBody(required = false) DeleteAccountRequest request,
+                                              HttpServletRequest http) {
+        if (request == null || request.password() == null || request.password().isEmpty()) {
+            throw ApiException.badRequest("Enter your password to confirm.");
+        }
+        accountDeletion.deleteOwnAccount(user, request.password(), http.getRemoteAddr());
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, authCookies.clear())
                 .build();

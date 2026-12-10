@@ -139,3 +139,35 @@ def test_the_listing_explains_why_each_one_was_parked():
     assert replay_failed.describe(ours, BODY) == "application #4: Permanent failure: File not found: a.pdf"
     assert replay_failed.describe(rabbits, BODY) == "application #4: parked by RabbitMQ (delivery_limit)"
     assert replay_failed.describe(SimpleNamespace(headers=None), b"not json").startswith("unreadable message")
+
+
+def test_a_deleted_application_is_dropped_quietly_not_parked(monkeypatch, marked):
+    """The candidate erased their account while the resume waited: nothing to score, no alarm."""
+    def gone(payload):
+        raise main.ApplicationGone("Application #4 was deleted")
+
+    before = main.RESUMES_PROCESSED.labels(outcome="deleted")._value.get()
+    failed_before = main.RESUMES_PROCESSED.labels(outcome="failed")._value.get()
+    channel = deliver(monkeypatch, {}, gone)
+
+    assert channel.published == []  # not parked, so the ResumesParkedAsFailed alert stays quiet
+    assert channel.acked == [7]
+    assert marked == []  # there is no row to mark FAILED
+    assert main.RESUMES_PROCESSED.labels(outcome="deleted")._value.get() == before + 1
+    assert main.RESUMES_PROCESSED.labels(outcome="failed")._value.get() == failed_before
+
+
+def test_a_missing_file_of_a_deleted_application_means_gone(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "UPLOADS_DIR", tmp_path.resolve())
+    monkeypatch.setattr(main, "application_exists", lambda application_id: False)
+
+    with pytest.raises(main.ApplicationGone):
+        main.process_resume_event({"applicationId": 4, "jobId": 1, "resumeFileName": "a.pdf"})
+
+
+def test_a_missing_file_of_a_live_application_is_still_a_real_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "UPLOADS_DIR", tmp_path.resolve())
+    monkeypatch.setattr(main, "application_exists", lambda application_id: True)
+
+    with pytest.raises(main.PermanentError, match="File not found"):
+        main.process_resume_event({"applicationId": 4, "jobId": 1, "resumeFileName": "a.pdf"})

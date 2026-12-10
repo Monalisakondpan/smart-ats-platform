@@ -253,6 +253,80 @@ class ApplicationFlowIT {
         assertThat(page.body()).containsIgnoringCase("swagger-ui");
     }
 
+    // ---------------------------------------------------------- privacy: "delete my data"
+
+    @Test
+    void aCandidateCanEraseTheirAccountAndNothingOfItIsLeftBehind() throws Exception {
+        Session me = newCandidate();
+        String myEmail = jdbc.queryForObject("SELECT email FROM users WHERE id = ?", String.class, me.userId());
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int myApp = idOf(me.apply(PRIYAS_JOB, PDF, Map.of()).body());
+        Path myFile = UPLOADS.resolve(jdbc.queryForObject(
+                "SELECT resume_file_path FROM applications WHERE id = ?", String.class, myApp));
+
+        // Everything that is made from an application: AI analysis, search passages and queue,
+        // an AI suggestion, and notifications (the stage change writes an email and a webhook).
+        jdbc.update("INSERT INTO ai_analyses (application_id) VALUES (?) ON CONFLICT DO NOTHING", myApp);
+        jdbc.update("INSERT INTO search_index_queue (application_id) VALUES (?) ON CONFLICT DO NOTHING", myApp);
+        addPassage(myApp, "Built payment services in Java.", 7);
+        jdbc.update("INSERT INTO ai_suggestions (application_id, from_stage, to_stage, reason, model, requested_by, "
+                + "created_at) VALUES (?, 'APPLIED', 'SCREENING', 'Looks promising.', 'm', ?, now())", myApp, priya.userId());
+        for (String stage : List.of("SCREENING", "INTERVIEW")) { // the interview writes an email + webhooks
+            assertThat(priya.patch("/api/applications/" + myApp + "/stage", "{\"stage\":\"" + stage + "\"}")
+                    .statusCode()).isEqualTo(200);
+        }
+        assertThat(Files.exists(myFile)).isTrue();
+
+        // Someone else's data must survive.
+        Session other = newCandidate();
+        int otherApp = idOf(other.apply(PRIYAS_JOB, PDF, Map.of()).body());
+        Path otherFile = UPLOADS.resolve(jdbc.queryForObject(
+                "SELECT resume_file_path FROM applications WHERE id = ?", String.class, otherApp));
+
+        // The password is asked again; a wrong one deletes nothing.
+        HttpResponse<String> wrong = me.post("/api/auth/delete-account", "{\"password\":\"not-my-password\"}");
+        assertThat(wrong.statusCode()).isEqualTo(401);
+        assertThat(me.post("/api/auth/delete-account", "{}").statusCode()).isEqualTo(400);
+        assertThat(countFor(myApp)).as("rows after refused attempts").isGreaterThan(0);
+
+        // A recruiter cannot use it (they own jobs other people applied to).
+        assertThat(priya.post("/api/auth/delete-account", "{\"password\":\"" + SEED_PASSWORD + "\"}").statusCode())
+                .isEqualTo(403);
+
+        HttpResponse<String> done = me.post("/api/auth/delete-account", "{\"password\":\"" + SEED_PASSWORD + "\"}");
+        assertThat(done.statusCode()).isEqualTo(204);
+        assertThat(done.headers().firstValue("Set-Cookie")).hasValueSatisfying(
+                cookie -> assertThat(cookie).startsWith(AuthCookies.NAME + "=").contains("Max-Age=0"));
+
+        // Nothing left: not the user, not the application, not one row made from it, not the file.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM users WHERE id = ? OR lower(email) = lower(?)",
+                Integer.class, me.userId(), myEmail)).isZero();
+        assertThat(countFor(myApp)).as("rows left in any table").isZero();
+        assertThat(Files.exists(myFile)).as("resume file").isFalse();
+
+        // The old login cookie is worthless now, and the account cannot log in.
+        assertThat(send(get("/api/auth/me", me.cookie())).statusCode()).isEqualTo(401);
+        assertThat(send(postJson("/api/auth/login", "{\"email\":\"" + myEmail + "\",\"password\":\""
+                + SEED_PASSWORD + "\"}", null)).statusCode()).isEqualTo(401);
+
+        // The other candidate is untouched, and the recruiter's job still works.
+        assertThat(countFor(otherApp)).isEqualTo(1);
+        assertThat(Files.exists(otherFile)).isTrue();
+        assertThat(priya.get("/api/applications/job/" + PRIYAS_JOB).statusCode()).isEqualTo(200);
+    }
+
+    /** Rows for one application across every table that holds its data. */
+    private int countFor(int applicationId) {
+        int total = 0;
+        for (String table : List.of("applications", "ai_analyses", "resume_chunks", "search_index_queue",
+                "ai_suggestions", "outbox_events")) {
+            String column = "applications".equals(table) ? "id" : "application_id";
+            total += jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE " + column + " = ?",
+                    Integer.class, applicationId);
+        }
+        return total;
+    }
+
     // ---------------------------------------------------------- integrations: email, webhook, CSV
 
     @Test

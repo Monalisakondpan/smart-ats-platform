@@ -109,6 +109,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/applications/**").hasRole("RECRUITER")
                         // candidates only
                         .requestMatchers(HttpMethod.POST, "/api/applications").hasRole("CANDIDATE")
+                        .requestMatchers(HttpMethod.POST, "/api/auth/delete-account").hasRole("CANDIDATE")
                         .requestMatchers(HttpMethod.GET, "/api/applications/mine").hasRole("CANDIDATE")
                         // everything else (/api/auth/me, resume download) needs a login;
                         // the service checks the person owns that application

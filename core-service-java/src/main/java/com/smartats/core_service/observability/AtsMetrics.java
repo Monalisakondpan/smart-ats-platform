@@ -25,6 +25,7 @@ public class AtsMetrics {
     private final Counter loginFailures;
     private final Counter loginsBlocked;
     private final Counter hashingTurnedAway;
+    private final Counter accountsDeleted;
     private final MeterRegistry registry;
 
     public AtsMetrics(MeterRegistry registry) {
@@ -40,6 +41,9 @@ public class AtsMetrics {
         this.loginsBlocked = login("blocked");
         this.hashingTurnedAway = Counter.builder("ats.password.hashing.rejected")
                 .description("Sign-ups/logins answered 503 because too many password hashes were running")
+                .register(registry);
+        this.accountsDeleted = Counter.builder("ats.accounts.deleted")
+                .description("Candidate accounts erased by their owner (\"delete my data\")")
                 .register(registry);
         // Create every stage counter at 0 now. A counter that first appears already at 1 has no
         // earlier value to compare with, so Prometheus' increase() would miss the first move.
@@ -97,6 +101,11 @@ public class AtsMetrics {
     /** The password-hashing bulkhead was full: the request got 503 "busy, try again". */
     public void hashingTurnedAway() {
         hashingTurnedAway.increment();
+    }
+
+    /** A candidate erased their account and everything made from it. */
+    public void accountDeleted() {
+        accountsDeleted.increment();
     }
 
     /** One resume search; byMeaning false = the embedding service was down, words only. */

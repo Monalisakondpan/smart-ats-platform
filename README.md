@@ -26,6 +26,8 @@ command, with tests and CI on every pull request, logs, metrics, dashboards, ale
 - Sign up, browse open jobs, apply with a PDF resume.
 - See their applications and stages. A rejection is shown only after a delay (48 hours by
   default), as many companies do.
+- Delete their account: the account, applications, resume files and everything made from them are
+  erased in one step, after confirming the password ([docs/privacy.md](docs/privacy.md)).
 
 **Recruiters** (Angular dashboard, http://localhost:4200)
 - Post and close jobs; see each job's candidates ranked by match score, with the skills found.

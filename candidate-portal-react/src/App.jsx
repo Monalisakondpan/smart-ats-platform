@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { api, EMPTY_PAGE } from './api';
 import AuthPanel from './AuthPanel';
+import DeleteAccount from './DeleteAccount';
 import MyApplications from './MyApplications';
 import Pager from './Pager';
 import './App.css';
@@ -118,6 +119,15 @@ function App() {
     setStatusMsg({ type: 'success', text: 'You have been logged out.' });
   };
 
+  // The server already deleted everything and cleared the login cookie: just forget the user here.
+  const handleAccountDeleted = () => {
+    stopAutoRefresh();
+    setUser(null);
+    setMyApps(EMPTY_PAGE);
+    setResumeFile(null);
+    setStatusMsg({ type: 'success', text: 'Your account and all your data have been deleted.' });
+  };
+
   const handleFileChange = (e) => {
     const file = e.target.files?.[0] ?? null;
     if (!file) {
@@ -233,6 +243,7 @@ function App() {
           )}
         </section>
         <MyApplications applications={myApps} onPageChange={loadMyApps} />
+        <DeleteAccount onDeleted={handleAccountDeleted} />
       </>
     );
   }

@@ -224,3 +224,19 @@
 .pager button:hover:not(:disabled) { background: #f1f5f9; }
 .pager button:disabled { color: #94a3b8; cursor: not-allowed; }
 .pager button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+
+/* ---------- delete my account ---------- */
+.danger-zone { border: 1px solid #fecaca; }
+.danger-zone p { margin-bottom: 12px; }
+.danger-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.danger-btn {
+  background: #b91c1c; /* 6.5:1 with white text (WCAG AA) */
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.danger-btn:hover { background: #991b1b; }
+.danger-btn:disabled { opacity: 0.6; cursor: not-allowed; }
