@@ -3,8 +3,10 @@ package com.smartats.core_service;
 import com.smartats.core_service.dto.RegisterRequest;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.User;
+import com.smartats.core_service.observability.AtsMetrics;
 import com.smartats.core_service.repository.UserRepository;
 import com.smartats.core_service.service.AuthService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -28,6 +30,7 @@ class AuthServiceTest {
 
     private UserRepository users;
     private AuthService auth;
+    private SimpleMeterRegistry registry; // an in-memory metrics store, so tests can read the counters
     // Cost 4 = fast for tests. The real app uses 10.
     private final PasswordEncoder encoder = new BCryptPasswordEncoder(4);
 
@@ -35,7 +38,8 @@ class AuthServiceTest {
     void setUp() {
         users = mock(UserRepository.class);
         when(users.save(any(User.class))).thenAnswer(call -> call.getArgument(0)); // "save" returns what it got
-        auth = new AuthService(users, encoder);
+        registry = new SimpleMeterRegistry();
+        auth = new AuthService(users, encoder, new AtsMetrics(registry));
     }
 
     @Test
@@ -86,5 +90,18 @@ class AuthServiceTest {
         assertEquals(HttpStatus.UNAUTHORIZED, wrongPassword.getStatus());
         assertEquals(wrongPassword.getMessage(), wrongEmail.getMessage()); // no hint which part was wrong
         assertEquals(priya, auth.login("priya@smartats.com", "correct-password"));
+    }
+
+    @Test
+    void everyLoginIsCountedAsSuccessOrFailure() {
+        User priya = auth.createRecruiter("Priya", "priya@smartats.com", "correct-password");
+        when(users.findByEmailIgnoreCase("priya@smartats.com")).thenReturn(Optional.of(priya));
+
+        assertThrows(ApiException.class, () -> auth.login("priya@smartats.com", "wrong-password"));
+        assertThrows(ApiException.class, () -> auth.login("nobody@smartats.com", "whatever-password"));
+        auth.login("priya@smartats.com", "correct-password");
+
+        assertEquals(2.0, registry.get("ats.logins").tag("outcome", "failure").counter().count());
+        assertEquals(1.0, registry.get("ats.logins").tag("outcome", "success").counter().count());
     }
 }

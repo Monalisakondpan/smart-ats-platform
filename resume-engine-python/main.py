@@ -13,6 +13,7 @@ import pika
 import psycopg2
 from fastapi import FastAPI, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import Counter, Histogram, make_asgi_app
 from pypdf import PdfReader
 
 from dsa_matcher import CandidateRanking, calculate_match_score
@@ -111,6 +112,21 @@ rankings_lock = threading.Lock()
 consumer_connected = threading.Event()
 
 
+# ---------------------------------------------------------------- metrics
+# Read by Prometheus from /metrics/ (port 8000, only reachable inside Docker).
+# Labels are a small fixed set; never an application id (every value = a new time series).
+RESUMES_PROCESSED = Counter(
+    "ats_resumes_processed",  # published as ats_resumes_processed_total
+    "Resume messages handled, by outcome",
+    ["outcome"],  # done | no_text (scanned PDF) | failed | retried
+)
+PROCESSING_SECONDS = Histogram(
+    "ats_resume_processing_seconds",
+    "Time to read, score and save one resume",
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
+)
+
+
 class PermanentError(Exception):
     """Retrying will never help (bad file, missing job, bad message)."""
 
@@ -139,7 +155,7 @@ def extract_text_from_pdf(pdf_path: Path) -> str:
         raise PermanentError(f"Cannot read PDF: {exc}") from exc
 
 
-def process_resume_event(payload: dict) -> None:
+def process_resume_event(payload: dict) -> str:
     try:
         application_id = int(payload["applicationId"])
         job_id = int(payload["jobId"])
@@ -193,6 +209,7 @@ def process_resume_event(payload: dict) -> None:
         job_rankings.setdefault(job_id, CandidateRanking()).push(score, application_id, resume_file)
 
     log.info("Application #%s scored %s%% (%s) | matched: %s", application_id, score, parse_status, matched_skills)
+    return parse_status
 
 
 def mark_failed(body: bytes) -> None:
@@ -259,13 +276,15 @@ def _handle_message(channel, method, headers: dict, body: bytes) -> None:
 
     try:
         payload = json.loads(body.decode("utf-8"))
-        process_resume_event(payload)
+        with PROCESSING_SECONDS.time():  # recorded even when it fails
+            parse_status = process_resume_event(payload)
 
     except (PermanentError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         # Can never succeed. Park it so a human can look, then drop from main queue.
         log.error("Permanent failure, moving to %s: %s", FAILED_QUEUE, exc)
         mark_failed(body)
         _publish(channel, FAILED_QUEUE, body, {**headers, "error": str(exc)[:500]})
+        RESUMES_PROCESSED.labels(outcome="failed").inc()
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
     except Exception as exc:  # likely temporary (DB down, etc.)
@@ -273,14 +292,17 @@ def _handle_message(channel, method, headers: dict, body: bytes) -> None:
             log.error("Giving up after %s retries, moving to %s: %s", retries, FAILED_QUEUE, exc)
             mark_failed(body)
             _publish(channel, FAILED_QUEUE, body, {**headers, "error": str(exc)[:500]})
+            RESUMES_PROCESSED.labels(outcome="failed").inc()
         else:
             delay = min(2 ** retries, 15)  # stay under the broker heartbeat
             log.warning("Temporary failure (retry %s/%s in %ss): %s", retries + 1, MAX_RETRIES, delay, exc)
             time.sleep(delay)
             _publish(channel, RESUME_QUEUE, body, {**headers, "retries": retries + 1})
+            RESUMES_PROCESSED.labels(outcome="retried").inc()
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
     else:
+        RESUMES_PROCESSED.labels(outcome=parse_status.lower()).inc()  # done | no_text
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
 
@@ -321,6 +343,10 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+
+# Prometheus format. Mounted as a sub-app, so the address is /metrics/ (with the slash).
+app.mount("/metrics", make_asgi_app())
 
 
 # ---------------------------------------------------------------- health

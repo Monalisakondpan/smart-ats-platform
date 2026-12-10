@@ -19,7 +19,7 @@ class FakeChannel:
         self.published.append(kwargs)
 
 
-def deliver(headers, monkeypatch, process=lambda payload: None):
+def deliver(headers, monkeypatch, process=lambda payload: "DONE"):
     """Runs one message through the worker with a fake channel; returns the channel."""
     monkeypatch.setattr(main, "process_resume_event", process)
     channel = FakeChannel()
@@ -51,7 +51,7 @@ def test_quotes_in_a_message_cannot_break_out_of_the_json():
 def test_the_request_id_from_the_message_is_used_while_processing(monkeypatch):
     seen = []
     channel = deliver({"x-request-id": "trace-1234abcd"}, monkeypatch,
-                      process=lambda payload: seen.append(main.request_id_var.get()))
+                      process=lambda payload: seen.append(main.request_id_var.get()) or "DONE")
     assert seen == ["trace-1234abcd"]
     assert channel.acked == [7]
     assert main.request_id_var.get() is None  # cleared: the next message must not inherit it
@@ -60,7 +60,7 @@ def test_the_request_id_from_the_message_is_used_while_processing(monkeypatch):
 def test_an_unsafe_request_id_is_ignored(monkeypatch):
     seen = []
     deliver({"x-request-id": 'x"}\n{"level":"ERROR'}, monkeypatch,
-            process=lambda payload: seen.append(main.request_id_var.get()))
+            process=lambda payload: seen.append(main.request_id_var.get()) or "DONE")
     assert seen == [None]
 
 

@@ -166,6 +166,21 @@ class ApplicationFlowIT {
     void healthIsNotOnThePublicApiPort() throws Exception {
         // The management port is internal; the public port must not serve it.
         assertThat(send(get("/actuator/health", null)).statusCode()).isNotEqualTo(200);
+        assertThat(send(get("/actuator/prometheus", null)).statusCode()).isNotEqualTo(200);
+    }
+
+    @Test
+    void metricsCountRealLoginsAndAreOnlyOnTheInternalPort() throws Exception {
+        login(PRIYA, SEED_PASSWORD);
+        send(postJson("/api/auth/login", "{\"email\":\"" + PRIYA + "\",\"password\":\"WrongPassword1\"}", null));
+
+        HttpResponse<String> metrics = send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + managementPort + "/actuator/prometheus")).build());
+        assertThat(metrics.statusCode()).isEqualTo(200);
+        assertThat(metrics.body())
+                .containsPattern("ats_logins_total\\{application=\"core-service\",outcome=\"success\"} [1-9]")
+                .containsPattern("ats_logins_total\\{application=\"core-service\",outcome=\"failure\"} [1-9]")
+                .contains("http_server_requests_seconds_bucket"); // response-time buckets per endpoint
     }
 
     // --------------------------------------------------------- database rules

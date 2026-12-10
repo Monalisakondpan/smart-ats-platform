@@ -7,6 +7,7 @@ import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.model.User;
+import com.smartats.core_service.observability.AtsMetrics;
 import com.smartats.core_service.observability.RequestIdFilter;
 import com.smartats.core_service.repository.ApplicationRepository;
 import com.smartats.core_service.repository.JobRepository;
@@ -44,6 +45,7 @@ public class ApplicationService {
     private final JobRepository jobRepository;
     private final UserRepository userRepository;
     private final RabbitTemplate rabbitTemplate;
+    private final AtsMetrics metrics;
 
     // Shared folder so both Java and Python can read uploaded PDFs
     private final Path uploadDir;
@@ -52,11 +54,13 @@ public class ApplicationService {
                               JobRepository jobRepository,
                               UserRepository userRepository,
                               RabbitTemplate rabbitTemplate,
+                              AtsMetrics metrics,
                               @Value("${app.upload-dir}") String uploadDirPath) throws IOException {
         this.applicationRepository = applicationRepository;
         this.jobRepository = jobRepository;
         this.userRepository = userRepository;
         this.rabbitTemplate = rabbitTemplate;
+        this.metrics = metrics;
         this.uploadDir = Paths.get(uploadDirPath).toAbsolutePath().normalize();
         Files.createDirectories(this.uploadDir);
     }
@@ -109,6 +113,7 @@ public class ApplicationService {
             Files.deleteIfExists(targetPath);
             throw e;
         }
+        metrics.applicationSubmitted();
 
         // 3. Ask Python to score it. If the queue is down, mark FAILED so it is visible, not stuck.
         try {
@@ -128,6 +133,7 @@ public class ApplicationService {
             log.info("Application {} for job {} queued for scoring", saved.getId(), saved.getJobId());
         } catch (AmqpException e) {
             log.error("Could not queue application {} for scoring", saved.getId(), e);
+            metrics.queueFailure();
             saved.setParseStatus("FAILED");
             saved = applicationRepository.save(saved);
         }
@@ -145,6 +151,7 @@ public class ApplicationService {
         log.info("Application {} moved {} -> {}", app.getId(), app.getStage(), target);
         app.setStage(target);
         Application saved = applicationRepository.save(app);
+        metrics.stageChanged(target);
 
         User candidate = userRepository.findById(saved.getCandidateId()).orElse(null);
         return toResponse(saved, candidate);

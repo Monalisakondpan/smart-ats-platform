@@ -3,6 +3,7 @@ package com.smartats.core_service.service;
 import com.smartats.core_service.dto.RegisterRequest;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.User;
+import com.smartats.core_service.observability.AtsMetrics;
 import com.smartats.core_service.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,14 +20,16 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AtsMetrics metrics;
 
     // A real hash we compare against when the email does not exist,
     // so a wrong email and a wrong password take the same time (no clue for attackers).
     private final String dummyHash;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, AtsMetrics metrics) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.metrics = metrics;
         this.dummyHash = passwordEncoder.encode("not-a-real-password-for-timing-only");
     }
 
@@ -77,9 +80,11 @@ public class AuthService {
             // Logged WITHOUT the email: logs are read by many people and kept a long time.
             // A burst of these lines is the sign of password guessing.
             log.warn("Login failed");
+            metrics.login(false);
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid email or password.");
         }
         log.info("Login succeeded for user {}", found.get().getId());
+        metrics.login(true);
         return found.get();
     }
 }

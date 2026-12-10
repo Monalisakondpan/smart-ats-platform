@@ -109,6 +109,32 @@ services:
     networks:
       - ats-network
 
+  # ---------------------------------------------------------------- monitoring
+  prometheus:
+    image: prom/prometheus:v3.7.3 # pinned: "latest" could change under you
+    container_name: ats-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d # keep a week of history
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090" # this computer only: Prometheus has no login of its own
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      core-service:
+        condition: service_healthy
+      resume-engine:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ats-network
+
   # ---------------------------------------------------------------- web UIs
   candidate-portal:
     build: ./candidate-portal-react
@@ -142,6 +168,7 @@ services:
 
 volumes:
   postgres_data:
+  prometheus_data:
   resume_uploads: # shared by Java (writes) and Python (reads)
 
 networks:

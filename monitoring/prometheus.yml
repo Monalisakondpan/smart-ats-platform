@@ -1,0 +1,25 @@
+# Prometheus: every 15 seconds, read each service's metrics page and store the numbers.
+# Targets are Docker service names: these ports are only reachable inside the Docker network.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: core-service # Java: API response times, logins, uploads, stage changes, DB pool
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["core-service:8081"]
+
+  - job_name: resume-engine # Python: resumes scored / failed / retried, scoring time
+    metrics_path: /metrics/
+    static_configs:
+      - targets: ["resume-engine:8000"]
+
+  - job_name: rabbitmq # queue length per queue (waiting resumes, failed resumes)
+    metrics_path: /metrics/per-object
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
+  - job_name: prometheus # Prometheus watches itself too
+    static_configs:
+      - targets: ["localhost:9090"]
