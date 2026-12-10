@@ -27,7 +27,11 @@ import { API_BASE, User, errorMessage } from './api';
         </label>
         <label>
           Password
-          <input type="password" name="password" autocomplete="current-password" [(ngModel)]="password" required />
+          <input [type]="showPassword ? 'text' : 'password'" name="password" autocomplete="current-password" [(ngModel)]="password" required />
+        </label>
+        <label class="show-password">
+          <input type="checkbox" name="showPassword" [(ngModel)]="showPassword" />
+          Show password
         </label>
 
         <button type="submit" class="btn-primary" [disabled]="busy()">
@@ -46,6 +50,7 @@ export class Login {
 
   email = '';
   password = '';
+  showPassword = false;
   error = signal('');
   busy = signal(false);
 

@@ -11,6 +11,8 @@ export default function AuthPanel({ onLoggedIn }) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState(''); // sign-up only: catches a typo before it becomes the password
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -21,10 +23,17 @@ export default function AuthPanel({ onLoggedIn }) {
     setMode(isRegister ? 'login' : 'register');
     setError('');
     setPassword('');
+    setConfirm('');
+    setShowPassword(false);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isRegister && password !== confirm) {
+      // Checked here only: the server never sees the second copy. Nothing is sent.
+      setError('The two passwords do not match. Please type them again.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -32,6 +41,7 @@ export default function AuthPanel({ onLoggedIn }) {
         ? await api('/auth/register', { method: 'POST', json: { fullName, email, password } })
         : await api('/auth/login', { method: 'POST', json: { email, password } });
       setPassword('');
+      setConfirm('');
       onLoggedIn(user);
     } catch (err) {
       setError(err.message);
@@ -80,7 +90,7 @@ export default function AuthPanel({ onLoggedIn }) {
         <label>
           Password
           <input
-            type="password"
+            type={showPassword ? 'text' : 'password'}
             autoComplete={isRegister ? 'new-password' : 'current-password'}
             minLength={isRegister ? MIN_PASSWORD : undefined}
             aria-describedby={isRegister ? passwordHintId : undefined}
@@ -96,6 +106,31 @@ export default function AuthPanel({ onLoggedIn }) {
             At least {MIN_PASSWORD} characters.
           </span>
         )}
+
+        {isRegister && (
+          <label>
+            Confirm password
+            <input
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              required
+            />
+          </label>
+        )}
+
+        {/* A plain checkbox: keyboards and screen readers handle it with no extra work. It shows
+            what was really typed (or what the browser filled in), which is the usual cause of
+            "my password is right but it says wrong". */}
+        <label className="show-password">
+          <input
+            type="checkbox"
+            checked={showPassword}
+            onChange={(e) => setShowPassword(e.target.checked)}
+          />
+          Show password
+        </label>
 
         <button type="submit" className="submit-btn" disabled={busy}>
           {busy ? 'Please wait…' : isRegister ? 'Create account' : 'Log in'}

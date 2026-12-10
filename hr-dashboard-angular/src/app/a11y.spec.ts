@@ -65,6 +65,32 @@ describe('Accessibility', () => {
     expect(await axeViolations(fixture.nativeElement)).toEqual([]);
   });
 
+  it('"Show password" reveals the password, and hides it again', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    http.expectOne(`${API_BASE}/auth/me`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const password = el.querySelector<HTMLInputElement>('input[name="password"]')!;
+    const toggle = el.querySelector<HTMLInputElement>('input[name="showPassword"]')!;
+    expect(password.type).toBe('password');
+    expect(toggle.closest('label')?.textContent).toContain('Show password');
+
+    toggle.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(password.type).toBe('text');
+    expect(await axeViolations(el)).toEqual([]);
+
+    toggle.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(password.type).toBe('password');
+  });
+
   it('the logged-in dashboard breaks no axe rule', async () => {
     const fixture = await loggedInDashboard();
     expect(await axeViolations(fixture.nativeElement)).toEqual([]);

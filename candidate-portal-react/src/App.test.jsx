@@ -156,4 +156,51 @@ describe('Candidate portal', () => {
     expect(call.headers['X-Requested-With']).toBe('XMLHttpRequest');
     expect(JSON.parse(call.body)).toEqual({ password: 'test-only-password' });
   });
+  it('sign-up refuses two different passwords and sends nothing', async () => {
+    const calls = fakeServer(loggedOut);
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Create an account' }));
+    await userEvent.type(screen.getByLabelText('Full name'), 'Anika Rao');
+    await userEvent.type(screen.getByLabelText('Email'), 'anika@example.com');
+    await userEvent.type(screen.getByLabelText('Password'), 'first-password-1');
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'first-pasword-1'); // a typo
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('The two passwords do not match');
+    expect(calls.some((c) => c.path === '/auth/register')).toBe(false);
+  });
+
+  it('sign-up with matching passwords creates the account', async () => {
+    const calls = fakeServer({ ...loggedOut, '/auth/register': [201, CANDIDATE],
+      '/applications/mine?page=0&size=10': [200, page([])] });
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Create an account' }));
+    await userEvent.type(screen.getByLabelText('Full name'), 'Anika Rao');
+    await userEvent.type(screen.getByLabelText('Email'), 'anika@example.com');
+    await userEvent.type(screen.getByLabelText('Password'), 'same-password-1');
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'same-password-1');
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    await screen.findByRole('button', { name: 'Log out' });
+    const register = calls.find((c) => c.path === '/auth/register');
+    expect(JSON.parse(register.body)).toEqual({ fullName: 'Anika Rao', email: 'anika@example.com', password: 'same-password-1' });
+  });
+
+  it('"Show password" reveals what was typed, in both password fields, and hides it again', async () => {
+    fakeServer(loggedOut);
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Create an account' }));
+    const password = screen.getByLabelText('Password');
+    const confirm = screen.getByLabelText('Confirm password');
+    expect(password.getAttribute('type')).toBe('password');
+
+    const show = screen.getByRole('checkbox', { name: 'Show password' });
+    await userEvent.click(show);
+    expect(password.getAttribute('type')).toBe('text');
+    expect(confirm.getAttribute('type')).toBe('text');
+    expect(await axeViolations()).toEqual([]);
+
+    await userEvent.click(show);
+    expect(password.getAttribute('type')).toBe('password');
+  });
 });
