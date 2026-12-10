@@ -7,7 +7,8 @@
 //   cd tools/a11y-audit && npm install && npm run audit
 //
 // Needs the stack running (docker compose up -d) and Edge or Chrome installed (BROWSER=chrome).
-// Logins: CANDIDATE_EMAIL / CANDIDATE_PASSWORD and RECRUITER_EMAIL / RECRUITER_PASSWORD.
+// Logins come only from the environment, never from this file (no credentials in code):
+//   CANDIDATE_EMAIL, CANDIDATE_PASSWORD, RECRUITER_EMAIL, RECRUITER_PASSWORD
 // Exits with 1 if any rule is broken or a job cannot be reached by keyboard.
 import { chromium } from 'playwright-core';
 import { AxeBuilder } from '@axe-core/playwright';
@@ -15,10 +16,14 @@ import { AxeBuilder } from '@axe-core/playwright';
 const PORTAL = process.env.PORTAL_URL || 'http://localhost:5173';
 const DASHBOARD = process.env.DASHBOARD_URL || 'http://localhost:4200';
 const CHANNEL = process.env.BROWSER === 'chrome' ? 'chrome' : 'msedge';
-const CANDIDATE = [process.env.CANDIDATE_EMAIL || 'sample-anika-frontend@example.com',
-  process.env.CANDIDATE_PASSWORD || 'Sample-Candidate-1'];
-const RECRUITER = [process.env.RECRUITER_EMAIL || 'recruiter@smartats.com',
-  process.env.RECRUITER_PASSWORD || 'ChangeMe123!'];
+const missing = ['CANDIDATE_EMAIL', 'CANDIDATE_PASSWORD', 'RECRUITER_EMAIL', 'RECRUITER_PASSWORD']
+  .filter((name) => !process.env[name]);
+if (missing.length) {
+  console.error(`Set ${missing.join(', ')} first: the audit logs in as a candidate and a recruiter.`);
+  process.exit(2);
+}
+const CANDIDATE = [process.env.CANDIDATE_EMAIL, process.env.CANDIDATE_PASSWORD];
+const RECRUITER = [process.env.RECRUITER_EMAIL, process.env.RECRUITER_PASSWORD];
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'];
 
 let problems = 0;

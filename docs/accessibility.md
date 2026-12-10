@@ -16,7 +16,10 @@ page-level structure are covered by the browser audit:
 
 ```sh
 docker compose up -d
-cd tools/a11y-audit && npm install && npm run audit   # exits 1 on any problem
+cd tools/a11y-audit && npm install
+# the logins it uses come from the environment, never from the code:
+export CANDIDATE_EMAIL=... CANDIDATE_PASSWORD=... RECRUITER_EMAIL=... RECRUITER_PASSWORD=...
+npm run audit   # exits 1 on any problem
 ```
 
 ## First audit (Phase 6) and the fixes
