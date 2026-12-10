@@ -295,6 +295,46 @@ class ApplicationFlowIT {
     }
 
     @Test
+    void listsComeBackOnePageAtATimeNewestFirst() throws Exception {
+        Session recruiter = newRecruiter(); // a fresh recruiter, so the totals are exactly ours
+        int[] ids = new int[3];
+        for (int i = 0; i < 3; i++) {
+            HttpResponse<String> created = recruiter.post("/api/jobs",
+                    "{\"title\":\"Paging job " + i + "\",\"description\":\"x\",\"requiredSkills\":[\"Java\"]}");
+            assertThat(created.statusCode()).isEqualTo(201);
+            ids[i] = idOf(created.body());
+        }
+
+        HttpResponse<String> first = recruiter.get("/api/jobs/mine?page=0&size=2");
+        assertThat(first.statusCode()).isEqualTo(200);
+        assertThat(first.body()).contains("\"page\":0", "\"size\":2", "\"totalItems\":3", "\"totalPages\":2");
+        // Newest first: the last job created leads page 0, the first one created is alone on page 1.
+        assertThat(first.body().indexOf("\"id\":" + ids[2])).isGreaterThan(-1)
+                .isLessThan(first.body().indexOf("\"id\":" + ids[1]));
+        assertThat(first.body()).doesNotContain("\"id\":" + ids[0] + ",");
+
+        HttpResponse<String> second = recruiter.get("/api/jobs/mine?page=1&size=2");
+        assertThat(second.body()).contains("\"id\":" + ids[0] + ",", "\"page\":1")
+                .doesNotContain("\"id\":" + ids[1] + ",");
+
+        // Past the end: an empty page, not an error.
+        assertThat(recruiter.get("/api/jobs/mine?page=5&size=2").body()).contains("\"items\":[]");
+    }
+
+    @Test
+    void badPageParametersAre400WithAClearMessage() throws Exception {
+        HttpResponse<String> tooBig = send(get("/api/jobs?size=101", null));
+        assertThat(tooBig.statusCode()).isEqualTo(400);
+        assertThat(tooBig.body()).contains("size must be between 1 and 100");
+
+        assertThat(send(get("/api/jobs?page=-1", null)).statusCode()).isEqualTo(400);
+
+        HttpResponse<String> notANumber = send(get("/api/jobs?page=abc", null));
+        assertThat(notANumber.statusCode()).isEqualTo(400);
+        assertThat(notANumber.body()).isEqualTo("{\"error\":\"Invalid value for page.\"}");
+    }
+
+    @Test
     void aFileThatIsNotAPdfIsRefusedAndNothingIsStored() throws Exception {
         Session candidate = newCandidate();
         long filesBefore = countUploads();

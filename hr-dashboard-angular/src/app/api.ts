@@ -32,6 +32,20 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
   );
 };
 
+/** One page of a list, as every list endpoint returns it. page 0 = the first page. */
+export interface Page<T> {
+  items: T[];
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+/** A list with nothing loaded yet. */
+export function emptyPage<T>(): Page<T> {
+  return { items: [], page: 0, size: 0, totalItems: 0, totalPages: 0 };
+}
+
 /** The server's {"error": "..."} message, or a fallback. */
 export function errorMessage(err: unknown, fallback: string): string {
   if (err instanceof HttpErrorResponse) {

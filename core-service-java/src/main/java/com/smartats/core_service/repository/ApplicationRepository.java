@@ -1,15 +1,16 @@
 package com.smartats.core_service.repository;
 
 import com.smartats.core_service.model.Application;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import java.util.List;
 
 public interface ApplicationRepository extends JpaRepository<Application, Integer> {
-    // Best score first. On a tie, the person who applied first comes first.
-    List<Application> findByJobIdOrderByMatchScoreDescAppliedAtAsc(Integer jobId);
+    // One page of a job's applications. The order (best score first) comes with the Pageable.
+    Page<Application> findByJobId(Integer jobId, Pageable pageable);
 
-    // A candidate's own applications, newest first
-    List<Application> findByCandidateIdOrderByAppliedAtDesc(Integer candidateId);
+    // One page of a candidate's own applications (newest first, also via the Pageable)
+    Page<Application> findByCandidateId(Integer candidateId, Pageable pageable);
 
     // Checks if a candidate already applied to this job
     boolean existsByJobIdAndCandidateId(Integer jobId, Integer candidateId);

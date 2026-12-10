@@ -261,3 +261,27 @@
 }
 .login-card input:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
 .login-card .hint { margin: 0; color: #64748b; font-size: 0.85rem; }
+/* Previous / Next under long lists */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 14px;
+  color: #475569;
+}
+.pager button {
+  background: #f1f5f9;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.pager button:hover:not(:disabled) { background: #e2e8f0; }
+.pager button:disabled { color: #94a3b8; cursor: not-allowed; }
+.pager button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+
+/* Rank across all pages (#1, #2, ... #21 on page 2) */
+.rank { color: #64748b; font-weight: 600; margin-right: 6px; }

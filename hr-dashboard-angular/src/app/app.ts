@@ -1,7 +1,7 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { API_BASE, User, errorMessage } from './api';
+import { API_BASE, Page, User, emptyPage, errorMessage } from './api';
 import { Login } from './login';
 
 export interface Job {
@@ -31,6 +31,10 @@ export interface Candidate {
 const POLL_EVERY_MS = 3000;
 const MAX_POLLS = 10;
 
+// Lists come from the server one page at a time.
+const JOBS_PER_PAGE = 10;
+const CANDIDATES_PER_PAGE = 20;
+
 @Component({
   selector: 'app-root',
   standalone: true,
@@ -47,9 +51,9 @@ export class App implements OnInit, OnDestroy {
   user = signal<User | null | undefined>(undefined);
 
   // Signals update the screen by themselves. No manual change detection needed.
-  jobs = signal<Job[]>([]);
+  jobPage = signal<Page<Job>>(emptyPage());
   selectedJobId = signal<number | null>(null);
-  candidates = signal<Candidate[]>([]);
+  candidatePage = signal<Page<Candidate>>(emptyPage());
   errorMessage = signal('');
 
   newTitle = '';
@@ -74,7 +78,7 @@ export class App implements OnInit, OnDestroy {
   onLoggedIn(user: User) {
     this.user.set(user);
     this.errorMessage.set('');
-    this.loadJobs();
+    this.loadJobs(0);
   }
 
   logout() {
@@ -89,8 +93,8 @@ export class App implements OnInit, OnDestroy {
   private clearSession(message: string) {
     this.stopPolling();
     this.user.set(null);
-    this.jobs.set([]);
-    this.candidates.set([]);
+    this.jobPage.set(emptyPage());
+    this.candidatePage.set(emptyPage());
     this.selectedJobId.set(null);
     this.errorMessage.set(message);
   }
@@ -108,13 +112,18 @@ export class App implements OnInit, OnDestroy {
     return `${API_BASE}/applications/${applicationId}/resume`;
   }
 
-  loadJobs() {
-    // Only MY jobs. The server decides who "my" is from the login cookie.
-    this.http.get<Job[]>(`${API_BASE}/jobs/mine`).subscribe({
+  /** One page of MY jobs, newest first. The server decides who "my" is from the login cookie. */
+  loadJobs(page: number) {
+    this.http.get<Page<Job>>(`${API_BASE}/jobs/mine`, { params: { page, size: JOBS_PER_PAGE } }).subscribe({
       next: (data) => {
-        this.jobs.set(data);
-        if (data.length > 0 && this.selectedJobId() === null) {
-          this.selectJob(data[0].id);
+        // The last job on the last page was just closed: show the page before it instead.
+        if (data.items.length === 0 && page > 0) {
+          this.loadJobs(page - 1);
+          return;
+        }
+        this.jobPage.set(data);
+        if (data.items.length > 0 && this.selectedJobId() === null) {
+          this.selectJob(data.items[0].id);
         }
       },
       error: (err) => this.handleError(err, 'Could not load your jobs.')
@@ -125,15 +134,30 @@ export class App implements OnInit, OnDestroy {
     this.selectedJobId.set(jobId);
     this.errorMessage.set('');
     this.pollCount = 0;
-    this.loadCandidates(jobId);
+    this.loadCandidates(jobId, 0);
   }
 
-  private loadCandidates(jobId: number) {
+  /** Another page of the selected job's candidates (Previous / Next, Refresh). */
+  showCandidatePage(page: number) {
+    const jobId = this.selectedJobId();
+    if (jobId === null) return;
+    this.pollCount = 0;
+    this.loadCandidates(jobId, page);
+  }
+
+  /** The rank across all pages: page 2 (size 20) starts at #21. */
+  rank(index: number): number {
+    const page = this.candidatePage();
+    return page.page * page.size + index + 1;
+  }
+
+  private loadCandidates(jobId: number, page: number) {
     this.stopPolling();
-    this.http.get<Candidate[]>(`${API_BASE}/applications/job/${jobId}`).subscribe({
+    const params = { page, size: CANDIDATES_PER_PAGE };
+    this.http.get<Page<Candidate>>(`${API_BASE}/applications/job/${jobId}`, { params }).subscribe({
       next: (data) => {
         if (this.selectedJobId() !== jobId) return; // user already clicked another job
-        this.candidates.set(data);
+        this.candidatePage.set(data);
         this.pollWhileScoring(jobId, data);
       },
       error: (err) => this.handleError(err, 'Could not load candidates.')
@@ -141,11 +165,12 @@ export class App implements OnInit, OnDestroy {
   }
 
   // Scores arrive a few seconds after upload. Refresh by itself until nothing is PENDING.
-  private pollWhileScoring(jobId: number, data: Candidate[]) {
-    const stillScoring = data.some((c) => c.parseStatus === 'PENDING');
+  // Only the page on screen is checked and reloaded; other pages load fresh when opened.
+  private pollWhileScoring(jobId: number, data: Page<Candidate>) {
+    const stillScoring = data.items.some((c) => c.parseStatus === 'PENDING');
     if (!stillScoring || this.pollCount >= MAX_POLLS) return;
     this.pollCount++;
-    this.pollTimer = setTimeout(() => this.loadCandidates(jobId), POLL_EVERY_MS);
+    this.pollTimer = setTimeout(() => this.loadCandidates(jobId, data.page), POLL_EVERY_MS);
   }
 
   private stopPolling() {
@@ -166,7 +191,7 @@ export class App implements OnInit, OnDestroy {
 
     this.http.post<Job>(`${API_BASE}/jobs`, payload).subscribe({
       next: (created) => {
-        this.jobs.update((list) => [...list, created]);
+        this.loadJobs(0); // newest first: the new job is at the top of page 0
         this.newTitle = '';
         this.newDescription = '';
         this.newSkills = '';
@@ -179,14 +204,11 @@ export class App implements OnInit, OnDestroy {
   closeJob(jobId: number) {
     this.http.patch<Job>(`${API_BASE}/jobs/${jobId}/status`, { status: 'CLOSED' }).subscribe({
       next: () => {
-        const remaining = this.jobs().filter((j) => j.id !== jobId);
-        this.jobs.set(remaining);
-        if (remaining.length > 0) {
-          this.selectJob(remaining[0].id);
-        } else {
-          this.selectedJobId.set(null);
-          this.candidates.set([]);
-        }
+        // Reload this page of jobs; it pre-selects the first one again.
+        this.stopPolling();
+        this.selectedJobId.set(null);
+        this.candidatePage.set(emptyPage());
+        this.loadJobs(this.jobPage().page);
       },
       error: (err) => this.handleError(err, 'Could not close the job.')
     });
@@ -196,8 +218,7 @@ export class App implements OnInit, OnDestroy {
     this.errorMessage.set('');
     this.http.patch<Candidate>(`${API_BASE}/applications/${applicationId}/stage`, { stage: nextStage }).subscribe({
       next: () => {
-        const jobId = this.selectedJobId();
-        if (jobId !== null) this.selectJob(jobId);
+        this.showCandidatePage(this.candidatePage().page); // stay on the same page
       },
       error: (err) => this.handleError(err, 'Invalid stage transition')
     });

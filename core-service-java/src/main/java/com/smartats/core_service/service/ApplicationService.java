@@ -3,6 +3,7 @@ package com.smartats.core_service.service;
 import com.smartats.core_service.config.RabbitMQConfig;
 import com.smartats.core_service.dto.ApplicationResponse;
 import com.smartats.core_service.dto.MyApplicationResponse;
+import com.smartats.core_service.dto.PageResponse;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
@@ -19,6 +20,8 @@ import org.slf4j.MDC;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -40,6 +43,12 @@ import java.util.stream.Collectors;
 public class ApplicationService {
 
     private static final Logger log = LoggerFactory.getLogger(ApplicationService.class);
+
+    /** Best score first; on a tie, whoever applied first; then id, so the order is the same on every page. */
+    private static final Sort RANKING_ORDER =
+            Sort.by(Sort.Order.desc("matchScore"), Sort.Order.asc("appliedAt"), Sort.Order.asc("id"));
+    /** A candidate's own applications: newest first, id breaks ties. */
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Order.desc("appliedAt"), Sort.Order.desc("id"));
 
     private final ApplicationRepository applicationRepository;
     private final JobRepository jobRepository;
@@ -158,12 +167,12 @@ public class ApplicationService {
     }
 
     /** A candidate's own applications, newest first. Only ever their own: the id comes from the login. */
-    public List<MyApplicationResponse> getMyApplications(AuthUser candidate) {
+    public PageResponse<MyApplicationResponse> getMyApplications(AuthUser candidate, int page, int size) {
         if (candidate == null || !candidate.isCandidate()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Only candidates have applications.");
         }
-        List<Application> applications =
-                applicationRepository.findByCandidateIdOrderByAppliedAtDesc(candidate.id());
+        Page<Application> applications = applicationRepository.findByCandidateId(
+                candidate.id(), Paging.of(page, size, NEWEST_FIRST));
 
         // Load all the jobs in ONE query instead of one query per application.
         Set<Integer> jobIds = applications.stream()
@@ -185,16 +194,17 @@ public class ApplicationService {
                     app.getStage(),
                     app.getAppliedAt()));
         }
-        return result;
+        return PageResponse.of(applications, result);
     }
 
     /** Only the recruiter who owns the job may see who applied. */
-    public List<ApplicationResponse> getRankedCandidatesForJob(Integer jobId, AuthUser recruiter) {
+    public PageResponse<ApplicationResponse> getRankedCandidatesForJob(Integer jobId, AuthUser recruiter,
+                                                                        int page, int size) {
         if (!ownsJob(jobId, recruiter)) {
             throw ApiException.notFound("Job not found.");
         }
-        List<Application> applications =
-                applicationRepository.findByJobIdOrderByMatchScoreDescAppliedAtAsc(jobId);
+        Page<Application> applications =
+                applicationRepository.findByJobId(jobId, Paging.of(page, size, RANKING_ORDER));
 
         Set<Integer> candidateIds = applications.stream()
                 .map(Application::getCandidateId)
@@ -208,7 +218,7 @@ public class ApplicationService {
         for (Application app : applications) {
             result.add(toResponse(app, usersById.get(app.getCandidateId())));
         }
-        return result;
+        return PageResponse.of(applications, result);
     }
 
     /**

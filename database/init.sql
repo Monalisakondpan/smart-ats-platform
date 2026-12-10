@@ -42,9 +42,17 @@ CREATE TABLE applications (
 );
 
 -- 4. Performance Indexes
-CREATE INDEX idx_applications_job_score ON applications(job_id, match_score DESC);
-CREATE INDEX idx_applications_candidate ON applications(candidate_id);
-CREATE INDEX idx_jobs_status ON jobs(status);
+-- Each list is read one page at a time (ORDER BY ... LIMIT/OFFSET). An index that matches the
+-- filter AND the order lets Postgres read just that page from the index, instead of loading
+-- every matching row and sorting it first.
+-- Ranked candidates of one job: best score, then earliest, then id
+CREATE INDEX idx_applications_job_rank ON applications(job_id, match_score DESC, applied_at, id);
+-- A candidate's own applications: newest first
+CREATE INDEX idx_applications_candidate_recent ON applications(candidate_id, applied_at DESC, id DESC);
+-- Public job board: open jobs, newest first
+CREATE INDEX idx_jobs_status_recent ON jobs(status, created_at DESC, id DESC);
+-- A recruiter's own open jobs, newest first
+CREATE INDEX idx_jobs_recruiter_recent ON jobs(recruiter_id, status, created_at DESC, id DESC);
 -- Emails are compared in lower case: blocks "Asha@x.com" and "asha@x.com" being two accounts
 CREATE UNIQUE INDEX idx_users_email_lower ON users (lower(email));
 

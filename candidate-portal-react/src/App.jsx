@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
-import { api } from './api';
+import { api, EMPTY_PAGE } from './api';
 import AuthPanel from './AuthPanel';
 import MyApplications from './MyApplications';
+import Pager from './Pager';
 import './App.css';
 
 const MAX_RESUME_BYTES = 10 * 1024 * 1024; // matches Spring 10MB limit
@@ -10,12 +11,16 @@ const MAX_RESUME_BYTES = 10 * 1024 * 1024; // matches Spring 10MB limit
 const REFRESH_EVERY_MS = 2000;
 const MAX_REFRESHES = 5;
 
+// Lists come from the server one page at a time.
+const JOBS_PER_PAGE = 10;
+const APPS_PER_PAGE = 10;
+
 function App() {
   // undefined = still checking the login cookie | null = logged out | object = logged in
   const [user, setUser] = useState(undefined);
-  const [jobs, setJobs] = useState([]);
+  const [jobPage, setJobPage] = useState(EMPTY_PAGE);
   const [selectedJob, setSelectedJob] = useState(null);
-  const [myApps, setMyApps] = useState([]);
+  const [myApps, setMyApps] = useState(EMPTY_PAGE);
   const [resumeFile, setResumeFile] = useState(null);
   const [statusMsg, setStatusMsg] = useState({ type: '', text: '' });
   const [submitting, setSubmitting] = useState(false);
@@ -37,14 +42,14 @@ function App() {
   const sessionEnded = () => {
     stopAutoRefresh();
     setUser(null);
-    setMyApps([]);
+    setMyApps(EMPTY_PAGE);
     setStatusMsg({ type: 'error', text: 'Your session has ended. Please log in again.' });
   };
 
-  /** Reloads my applications. Returns the new list, or null if it failed. */
-  const loadMyApps = async () => {
+  /** Loads one page of my applications (newest first). Returns that page, or null if it failed. */
+  const loadMyApps = async (page = 0) => {
     try {
-      const data = await api('/applications/mine');
+      const data = await api(`/applications/mine?page=${page}&size=${APPS_PER_PAGE}`);
       setMyApps(data);
       return data;
     } catch (err) {
@@ -62,7 +67,8 @@ function App() {
     refreshTimer.current = setTimeout(async () => {
       refreshTimer.current = null;
       const data = await loadMyApps();
-      const app = data?.find((a) => a.id === applicationId);
+      // Newest first, so a new application is always on page 0, which is what loadMyApps() loads.
+      const app = data?.items.find((a) => a.id === applicationId);
       if (app?.stage === 'APPLIED' && triesLeft > 1) {
         refreshUntilReviewed(applicationId, triesLeft - 1);
       }
@@ -75,14 +81,19 @@ function App() {
     if (loggedInUser.role === 'CANDIDATE') loadMyApps();
   };
 
-  // On page load: the public job board, and "am I already logged in?" (the cookie may still be valid)
-  useEffect(() => {
-    api('/jobs')
+  /** One page of the public job board (newest first). */
+  const loadJobs = (page) =>
+    api(`/jobs?page=${page}&size=${JOBS_PER_PAGE}`)
       .then((data) => {
-        setJobs(data);
-        if (data.length > 0) setSelectedJob(data[0]);
+        setJobPage(data);
+        // Pre-select the first job on the first load only; turning pages keeps the current choice.
+        setSelectedJob((current) => current ?? data.items[0] ?? null);
       })
       .catch((err) => setStatusMsg({ type: 'error', text: err.message }));
+
+  // On page load: the public job board, and "am I already logged in?" (the cookie may still be valid)
+  useEffect(() => {
+    loadJobs(0);
 
     api('/auth/me')
       .then(startSession)
@@ -102,7 +113,7 @@ function App() {
     }
     stopAutoRefresh();
     setUser(null);
-    setMyApps([]);
+    setMyApps(EMPTY_PAGE);
     setResumeFile(null);
     setStatusMsg({ type: 'success', text: 'You have been logged out.' });
   };
@@ -154,7 +165,7 @@ function App() {
       });
       setResumeFile(null);
       form.reset();
-      await loadMyApps(); // shows it straight away as "Applied"
+      await loadMyApps(0); // page 0 = newest: shows it straight away as "Applied"
       refreshUntilReviewed(result.id); // then switches to "Under review" once scored
     } catch (err) {
       if (err.status === 401) sessionEnded();
@@ -164,7 +175,9 @@ function App() {
     }
   };
 
-  const alreadyApplied = selectedJob && myApps.some((a) => a.jobId === selectedJob.id);
+  // Only checks the page of applications on screen. The server refuses a second application
+  // to the same job anyway (409), so a miss here just means the message comes from the server.
+  const alreadyApplied = selectedJob && myApps.items.some((a) => a.jobId === selectedJob.id);
 
   // ---------------------------------------------------------------- right-hand column
   let rightColumn;
@@ -219,7 +232,7 @@ function App() {
             </form>
           )}
         </section>
-        <MyApplications applications={myApps} />
+        <MyApplications applications={myApps} onPageChange={loadMyApps} />
       </>
     );
   }
@@ -255,12 +268,12 @@ function App() {
       <div className="portal-grid">
         {/* Left: Open Jobs List (public, no login needed) */}
         <section className="card">
-          <h2>Open Positions ({jobs.length})</h2>
-          {jobs.length === 0 ? (
+          <h2>Open Positions ({jobPage.totalItems})</h2>
+          {jobPage.items.length === 0 ? (
             <p className="muted">No open positions available right now.</p>
           ) : (
             <div className="jobs-stack">
-              {jobs.map((job) => (
+              {jobPage.items.map((job) => (
                 <div
                   key={job.id}
                   className={`job-item ${selectedJob?.id === job.id ? 'selected' : ''}`}
@@ -282,6 +295,12 @@ function App() {
               ))}
             </div>
           )}
+          <Pager
+            page={jobPage.page}
+            totalPages={jobPage.totalPages}
+            onChange={loadJobs}
+            label="Open positions pages"
+          />
         </section>
 
         {/* Right: login form, or apply form + my applications */}

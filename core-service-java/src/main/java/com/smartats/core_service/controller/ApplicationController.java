@@ -2,8 +2,10 @@ package com.smartats.core_service.controller;
 
 import com.smartats.core_service.dto.ApplicationResponse;
 import com.smartats.core_service.dto.MyApplicationResponse;
+import com.smartats.core_service.dto.PageResponse;
 import com.smartats.core_service.security.AuthUser;
 import com.smartats.core_service.service.ApplicationService;
+import com.smartats.core_service.service.Paging;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
@@ -23,7 +25,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -47,14 +48,20 @@ public class ApplicationController {
 
     /** Candidate: my own applications and where each one stands. */
     @GetMapping("/mine")
-    public List<MyApplicationResponse> getMyApplications(@AuthenticationPrincipal AuthUser candidate) {
-        return applicationService.getMyApplications(candidate);
+    public PageResponse<MyApplicationResponse> getMyApplications(
+            @AuthenticationPrincipal AuthUser candidate,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = Paging.DEFAULT_SIZE) int size) {
+        return applicationService.getMyApplications(candidate, page, size);
     }
 
     @GetMapping("/job/{jobId}")
-    public List<ApplicationResponse> getCandidatesByJob(@PathVariable Integer jobId,
-                                                        @AuthenticationPrincipal AuthUser recruiter) {
-        return applicationService.getRankedCandidatesForJob(jobId, recruiter);
+    public PageResponse<ApplicationResponse> getCandidatesByJob(
+            @PathVariable Integer jobId,
+            @AuthenticationPrincipal AuthUser recruiter,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = Paging.DEFAULT_SIZE) int size) {
+        return applicationService.getRankedCandidatesForJob(jobId, recruiter, page, size);
     }
 
     @GetMapping("/{id}/resume")

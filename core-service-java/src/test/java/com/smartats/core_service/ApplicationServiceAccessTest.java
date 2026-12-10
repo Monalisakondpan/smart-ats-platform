@@ -2,6 +2,7 @@ package com.smartats.core_service;
 
 import com.smartats.core_service.dto.ApplicationResponse;
 import com.smartats.core_service.dto.MyApplicationResponse;
+import com.smartats.core_service.dto.PageResponse;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
@@ -22,6 +23,10 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.springframework.amqp.AmqpConnectException;
 import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -93,8 +98,13 @@ class ApplicationServiceAccessTest {
         rahulsApp.setResumeFilePath("rahul.pdf");
         rahulsApp.setStage("SCREENING");
         when(applications.findById(100)).thenReturn(Optional.of(rahulsApp));
-        when(applications.findByJobIdOrderByMatchScoreDescAppliedAtAsc(10)).thenReturn(List.of(rahulsApp));
-        when(applications.findByCandidateIdOrderByAppliedAtDesc(RAHUL.id())).thenReturn(List.of(rahulsApp));
+        // Any other job or candidate: an empty page. Rahul and job 10: his one application.
+        when(applications.findByJobId(anyInt(), any(Pageable.class))).thenAnswer(call -> Page.empty(call.getArgument(1)));
+        when(applications.findByCandidateId(anyInt(), any(Pageable.class))).thenAnswer(call -> Page.empty(call.getArgument(1)));
+        when(applications.findByJobId(eq(10), any(Pageable.class)))
+                .thenAnswer(call -> new PageImpl<>(List.of(rahulsApp), call.getArgument(1), 1));
+        when(applications.findByCandidateId(eq(RAHUL.id()), any(Pageable.class)))
+                .thenAnswer(call -> new PageImpl<>(List.of(rahulsApp), call.getArgument(1), 1));
         when(applications.save(any(Application.class))).thenAnswer(call -> {
             Application saved = call.getArgument(0);
             if (saved.getId() == null) {
@@ -238,22 +248,22 @@ class ApplicationServiceAccessTest {
 
         @Test
         void theOwnerSeesTheCandidates() {
-            List<ApplicationResponse> list = service.getRankedCandidatesForJob(10, PRIYA);
+            List<ApplicationResponse> list = service.getRankedCandidatesForJob(10, PRIYA, 0, 20).items();
             assertEquals(1, list.size());
             assertEquals("Rahul Verma", list.get(0).candidateName());
         }
 
         @Test
         void anotherRecruiterGets404AndNoDataIsEvenLoaded() {
-            assertNotFound(() -> service.getRankedCandidatesForJob(10, ARJUN));
-            verify(applications, never()).findByJobIdOrderByMatchScoreDescAppliedAtAsc(anyInt());
+            assertNotFound(() -> service.getRankedCandidatesForJob(10, ARJUN, 0, 20));
+            verify(applications, never()).findByJobId(anyInt(), any(Pageable.class));
         }
 
         @Test
         void aCandidateWhoseIdEqualsTheRecruiterIdIsStillNotTheOwner() {
             // Candidate #1 has the same number as Priya (#1). The role check must stop this.
             AuthUser candidateOne = new AuthUser(1, "Lookalike", "l@example.com", "CANDIDATE");
-            assertNotFound(() -> service.getRankedCandidatesForJob(10, candidateOne));
+            assertNotFound(() -> service.getRankedCandidatesForJob(10, candidateOne, 0, 20));
         }
 
         @Test
@@ -283,9 +293,9 @@ class ApplicationServiceAccessTest {
 
         @Test
         void aCandidateGetsOnlyTheirOwnWithTheJobTitle() {
-            List<MyApplicationResponse> mine = service.getMyApplications(RAHUL);
+            List<MyApplicationResponse> mine = service.getMyApplications(RAHUL, 0, 20).items();
 
-            verify(applications).findByCandidateIdOrderByAppliedAtDesc(eq(RAHUL.id()));
+            verify(applications).findByCandidateId(eq(RAHUL.id()), any(Pageable.class));
             assertEquals(1, mine.size());
             assertEquals("Backend Software Engineer", mine.get(0).jobTitle());
             assertEquals("SCREENING", mine.get(0).stage());
@@ -293,13 +303,59 @@ class ApplicationServiceAccessTest {
 
         @Test
         void anotherCandidateSeesNothingOfRahuls() {
-            assertEquals(List.of(), service.getMyApplications(NEHA));
-            verify(applications, never()).findByCandidateIdOrderByAppliedAtDesc(RAHUL.id());
+            assertEquals(List.of(), service.getMyApplications(NEHA, 0, 20).items());
+            verify(applications, never()).findByCandidateId(eq(RAHUL.id()), any(Pageable.class));
         }
 
         @Test
         void aRecruiterHasNoApplications() {
-            assertForbidden(() -> service.getMyApplications(PRIYA));
+            assertForbidden(() -> service.getMyApplications(PRIYA, 0, 20));
+        }
+    }
+
+    // ------------------------------------------------------------ pagination
+    @Nested
+    class Pagination {
+
+        @Test
+        void theDatabaseIsAskedForOnePageInAFixedOrder() {
+            service.getRankedCandidatesForJob(10, PRIYA, 2, 25);
+
+            ArgumentCaptor<Pageable> asked = ArgumentCaptor.forClass(Pageable.class);
+            verify(applications).findByJobId(eq(10), asked.capture());
+            assertEquals(2, asked.getValue().getPageNumber());
+            assertEquals(25, asked.getValue().getPageSize());
+            // Ends with id: rows with the same score and time can never swap places between pages.
+            assertEquals(Sort.by(Sort.Order.desc("matchScore"), Sort.Order.asc("appliedAt"), Sort.Order.asc("id")),
+                    asked.getValue().getSort());
+        }
+
+        @Test
+        void totalsComeBackWithThePage() {
+            when(applications.findByJobId(eq(10), any(Pageable.class)))
+                    .thenAnswer(call -> new PageImpl<>(List.of(), call.getArgument(1), 45));
+
+            PageResponse<ApplicationResponse> page = service.getRankedCandidatesForJob(10, PRIYA, 0, 20);
+
+            assertEquals(45, page.totalItems());
+            assertEquals(3, page.totalPages()); // 20 + 20 + 5
+            assertEquals(0, page.page());
+            assertEquals(20, page.size());
+        }
+
+        @Test
+        void badPageOrSizeIs400AndNothingIsLoaded() {
+            for (int[] bad : new int[][] {{-1, 20}, {0, 0}, {0, 101}}) {
+                ApiException e = assertThrows(ApiException.class,
+                        () -> service.getRankedCandidatesForJob(10, PRIYA, bad[0], bad[1]));
+                assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+            }
+            verify(applications, never()).findByJobId(anyInt(), any(Pageable.class));
+        }
+
+        @Test
+        void theLargestAllowedPageIs100() {
+            assertEquals(100, service.getMyApplications(RAHUL, 0, 100).size());
         }
     }
 }

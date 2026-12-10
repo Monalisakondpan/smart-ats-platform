@@ -189,3 +189,25 @@
 .stage-interview { background: #dbeafe; color: #1e40af; }
 .stage-offer { background: #dcfce7; color: #166534; }
 .stage-rejected { background: #f1f5f9; color: #64748b; }
+/* ---------- Previous / Next under long lists ---------- */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 14px;
+  color: #475569;
+}
+.pager button {
+  background: #fff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.pager button:hover:not(:disabled) { background: #f1f5f9; }
+.pager button:disabled { color: #94a3b8; cursor: not-allowed; }
+.pager button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
