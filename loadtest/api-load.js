@@ -9,6 +9,7 @@
 import http from 'k6/http';
 import { check, fail } from 'k6';
 import exec from 'k6/execution';
+import { Rate } from 'k6/metrics';
 
 const BASE = __ENV.BASE_URL || 'http://core-service:8080/api';
 const JOB_ID = __ENV.JOB_ID || fail('Set JOB_ID (printed by loadtest/setup.sql)');
@@ -18,6 +19,8 @@ const DURATION = __ENV.DURATION || '1m';
 const APPLY_RATE = __ENV.APPLY_RATE ? Number(__ENV.APPLY_RATE) : 2 * RATE;
 const PDF = open('./resume.pdf', 'b');
 const CHANGE = { 'X-Requested-With': 'XMLHttpRequest' }; // the API's CSRF check
+// Share of sign-ups the password-hashing bulkhead answered with 503 "busy, try again".
+const signupsTurnedAway = new Rate('signups_turned_away');
 
 function rate(perSecond, scenario) {
   return {
@@ -39,6 +42,7 @@ export const options = {
     'http_req_duration{scenario:recruiter}': ['p(95)<500'],
     'http_req_duration{name:upload}': ['p(95)<1000'],
     // Sign-up hashes the password with bcrypt, which is slow on purpose (it slows down cracking).
+    // A 503 from the bulkhead answers in milliseconds, so this only measures sign-ups that ran.
     'http_req_duration{name:sign up}': ['p(95)<1000'],
   },
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
@@ -70,8 +74,14 @@ export function apply() {
   const email = `load-${Date.now()}-${exec.scenario.iterationInTest}@example.com`;
   const signup = http.post(`${BASE}/auth/register`,
     JSON.stringify({ fullName: 'Load Test Candidate', email, password: 'LoadTest-Candidate-1' }),
-    { headers: { 'Content-Type': 'application/json', ...CHANGE }, tags: { name: 'sign up' } });
-  if (!check(signup, { 'sign up 201': (r) => r.status === 201 })) return;
+    {
+      headers: { 'Content-Type': 'application/json', ...CHANGE }, tags: { name: 'sign up' },
+      // 503 "busy, try again" is the bulkhead doing its job, not an error; a real client retries.
+      responseCallback: http.expectedStatuses(201, 503),
+    });
+  check(signup, { 'sign up 201 or 503 busy': (r) => r.status === 201 || r.status === 503 });
+  signupsTurnedAway.add(signup.status === 503);
+  if (signup.status !== 201) return;
 
   const upload = http.post(`${BASE}/applications`,
     { jobId: JOB_ID, resume: http.file(PDF, 'resume.pdf', 'application/pdf') },

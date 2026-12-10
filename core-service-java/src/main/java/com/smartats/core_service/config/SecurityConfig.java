@@ -1,6 +1,8 @@
 package com.smartats.core_service.config;
 
+import com.smartats.core_service.observability.AtsMetrics;
 import com.smartats.core_service.repository.UserRepository;
+import com.smartats.core_service.security.BulkheadPasswordEncoder;
 import com.smartats.core_service.security.CsrfHeaderFilter;
 import com.smartats.core_service.security.JsonErrors;
 import com.smartats.core_service.security.JwtCookieFilter;
@@ -33,9 +35,22 @@ import java.util.List;
 @EnableWebSecurity
 public class SecurityConfig {
 
+    /**
+     * bcrypt (cost 10, about 60 ms of CPU per hash) inside a bulkhead: at most maxConcurrent
+     * hashes at once, so a flood of sign-ups or logins cannot take every core. Extra requests get
+     * 503 "busy, try again" (see BulkheadPasswordEncoder and docs/performance.md).
+     * 0 means "a quarter of the CPU cores, at least 1": measured, half was still too many, since
+     * the cores Java sees are often hyperthreads shared with Postgres (docs/performance.md).
+     */
     @Bean
-    public PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder(10);
+    public PasswordEncoder passwordEncoder(
+            @Value("${app.auth.hashing.max-concurrent:0}") int maxConcurrent,
+            @Value("${app.auth.hashing.max-wait-ms:100}") long maxWaitMillis,
+            AtsMetrics metrics) {
+        int limit = maxConcurrent > 0 ? maxConcurrent
+                : Math.max(1, Runtime.getRuntime().availableProcessors() / 4);
+        return new BulkheadPasswordEncoder(new BCryptPasswordEncoder(10), limit, maxWaitMillis,
+                metrics::hashingTurnedAway);
     }
 
     // We log in through /api/auth/login, not Spring's own login.

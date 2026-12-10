@@ -221,6 +221,39 @@ On the dashboard, the "Logins" chart splits success, failure and blocked.
 - Known limit: locks are per container. With several `core-service` copies, each counts on its
   own; a shared store (such as Redis) would be needed then.
 
+## PasswordHashingBusy
+
+**Means:** more than 50 sign-ups or logins got **503 "busy, try again"** in 10 minutes.
+Passwords are hashed with bcrypt, which is slow on purpose (about 60 ms of CPU each). The
+password-hashing bulkhead lets only a few hashes run at once (by default a quarter of the CPU cores), so
+a flood of sign-ups or logins cannot take every core. Requests that find no free slot within
+100 ms get 503 with `Retry-After: 1` instead of waiting.
+
+**What this protects:** everything else. Without the bulkhead, 128 sign-ups per second made the
+whole API slow (job board p95 5.0 s); with it, the job board answered in 2 ms (p50) during the
+same flood (numbers in [performance.md](performance.md)). These 503s are excluded from `HighApiErrorRate`
+on purpose, so they page as this warning, not as "API failing".
+
+**Check**
+
+```sh
+docker compose logs --since 15m core-service | grep -E '"Login (failed|blocked)'
+```
+
+On the dashboard, the "Logins" chart shows a "busy (503 …)" line. Then ask: is this real traffic
+(a launch, a campaign, a job posted on a big site) or a script? Same pattern for login: many
+tries from few addresses also fires `PossiblePasswordGuessing`.
+
+**Fix**
+
+- Real traffic: give `core-service` more CPU, or raise `PASSWORD_HASHING_MAX_CONCURRENT` if the
+  machine has cores to spare (check the CPU panel first: raising it on a full CPU brings the
+  slowdown back). Run more `core-service` copies behind a load balancer for lasting growth.
+- A script creating accounts: block the source at the network level; a CAPTCHA on sign-up is the
+  usual next step.
+- Settings: `PASSWORD_HASHING_MAX_CONCURRENT` (0 = a quarter of the cores) and
+  `PASSWORD_HASHING_MAX_WAIT_MS` (100) on the `core-service` container.
+
 ## JavaHeapNearlyFull
 
 **Means:** the Java service has used over 90% of its memory for 10 minutes. If it reaches 100%

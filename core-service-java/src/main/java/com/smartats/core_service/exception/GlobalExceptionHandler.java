@@ -18,9 +18,9 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    /** More specific than ApiException, so Spring picks this one for 429s. */
-    @ExceptionHandler(TooManyAttemptsException.class)
-    public ResponseEntity<Map<String, String>> handleTooMany(TooManyAttemptsException ex) {
+    /** 429 (login locked) and 503 (busy): more specific than ApiException, so Spring picks this. */
+    @ExceptionHandler(RetryLaterException.class)
+    public ResponseEntity<Map<String, String>> handleRetryLater(RetryLaterException ex) {
         return ResponseEntity.status(ex.getStatus())
                 .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
                 .body(Map.of("error", ex.getMessage()));

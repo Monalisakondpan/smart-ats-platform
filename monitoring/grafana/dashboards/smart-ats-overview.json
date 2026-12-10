@@ -712,7 +712,7 @@
       "type": "timeseries",
       "id": 14,
       "title": "Logins",
-      "description": "Logins by outcome: success, failure (wrong email or password) and blocked (refused by the rate limiter).",
+      "description": "Logins by outcome: success, failure (wrong email or password) and blocked (refused by the rate limiter). \"busy\": sign-ups and logins turned away with 503 by the password-hashing bulkhead (see PasswordHashingBusy in the runbook).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -755,6 +755,15 @@
           },
           "expr": "sum by (outcome) (increase(ats_logins_total[$__rate_interval]))",
           "legendFormat": "{{outcome}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(ats_password_hashing_rejected_total[$__rate_interval]))",
+          "legendFormat": "busy (503, sign-up or login)"
         }
       ]
     },

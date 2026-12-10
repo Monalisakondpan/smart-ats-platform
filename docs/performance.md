@@ -8,7 +8,8 @@ What the system handles on one machine, where it breaks, and why. Measured on 10
 |---|---|
 | Browsing (job board, ranked candidates) | **3,836 requests/s** with 0 errors, p95 3.5 ms |
 | Mixed traffic incl. 64 sign-ups + uploads per second | **2,107 requests/s** with 0 errors, p95 13 ms |
-| Breaking point | ~128 sign-ups per second: bcrypt uses all CPU and every request slows down (p95 4.9 s) |
+| Sign-up flood (128/s on top of normal traffic) | Before: everything collapsed (job board p95 5.0 s). **After the bulkhead: job board p50 2 ms**, extra sign-ups get 503 "busy, try again" |
+| Breaking point now | 64× load: Postgres (552% CPU), no longer bcrypt |
 | Resume scoring, 2 workers (default) | **~360 resumes/s**, up from ~131/s after reusing database connections |
 
 ## Setup
@@ -50,6 +51,20 @@ Each level ran for one minute. Pass marks: under 1% errors; p95 under 300 ms (br
 (Sign-up times were only recorded from 16× on.) Latency *falls* from 1× to 8× because Java
 compiles the busiest code paths to machine code after a while (JIT warm-up).
 
+The table above is from before the fixes in Finding 1. After them (the bulkhead at its default
+of 3 hashes at once, open-in-view off), same test:
+
+| Load | Requests/s | Errors | Job board p50 / p95 | Recruiter p95 | Upload p95 | Sign-up p95 | Sign-ups turned away (503) |
+|---|---|---|---|---|---|---|---|
+| 16× | 1,054 | 0% | 1.2 / 2.0 ms | 8.7 ms | 7.7 ms | 101 ms | 0% |
+| 32× | 2,051 | 0% | 1.6 / 7.5 ms | 18.5 ms | 17.5 ms | 215 ms | 42% |
+| 64× | 1,431 (of 4,200 asked) | 0% | 1,510 / 1,880 ms | 2,060 ms | 2,080 ms | 2,060 ms | 77% |
+
+32× now passes every pass mark (before: job board p95 13 ms; every sign-up accepted). The price:
+with 3 hashes at once this laptop accepts about 37 sign-ups per second, so at 64 per second 42%
+were told "busy, try again". 37 per second is over 3 million sign-ups a day, far beyond what an
+ATS needs; the limit is a setting (`PASSWORD_HASHING_MAX_CONCURRENT`) for bigger machines.
+
 ### Finding 1: a flood of sign-ups is the breaking point
 
 At 64× the service did not slow down gradually: it **collapsed**, handling fewer requests than at
@@ -60,19 +75,45 @@ to crack): about 7.7 cores of pure hashing. Every other request waited for CPU a
 The proof is the last row: the same 64× browsing load with only 2 sign-ups per second ran at
 3,836 requests/s with a 3.5 ms p95. Reading is cheap (indexed, paginated queries); hashing is not.
 
-**Options, not built yet:**
+**Built: a bulkhead around password hashing** (`BulkheadPasswordEncoder`). At most N bcrypt
+hashes run at once, for sign-up *and* login (login checks a password with bcrypt too). A request
+that finds no free slot within 100 ms gets **503 "busy, try again"** with `Retry-After: 1`,
+instead of waiting and holding a web server thread. The `PasswordHashingBusy` alert reports it;
+deliberate 503s are kept out of `HighApiErrorRate`, so they never page as "API failing".
 
-- *Bulkhead:* allow only a few password hashes at once (for example a semaphore of half the
-  cores). Extra sign-ups wait or get "busy, try again" (503), and browsing stays fast.
-- *Rate-limit sign-ups* per address, like logins.
-- *Scale out:* several `core-service` copies behind a load balancer (the login lock would then
-  need a shared store, see the runbook).
-- Not an option: lowering the bcrypt cost. That trades password safety for speed.
+Building it found a second, hidden cause. The first run with the bulkhead **still collapsed**, and
+the bulkhead turned nobody away. The database pool metrics showed why: up to **190 requests queued
+for one of the 10 database connections**. Spring Boot's default *open-in-view* keeps a request's
+database connection until the response is written, so every sign-up held a connection through
+its 60 ms hash (and through the bulkhead's wait). The job board then waited for connections, not
+CPU. Spring even warns about this default at startup. It is now off
+(`spring.jpa.open-in-view=false`); every service builds its response before returning, and no
+entity has lazy-loaded relations, so nothing needed it.
 
-### Finding 2 (smaller): RabbitMQ and Postgres
+To choose the limit, the same flood was run with only the limit changed: normal traffic at 16×
+(about 1,000 requests/s) plus **128 sign-ups per second**.
+
+| Hashes at once | Requests/s served | Job board p50 / p95 | Java CPU | Sign-ups turned away |
+|---|---|---|---|---|
+| No limit | 628 (collapse) | 3,930 / 5,040 ms | 837% | 0% |
+| 7 (half the cores) | 1,128 | 179 / 1,490 ms | 775% | 56% |
+| **3 (a quarter, the default)** | 1,118 | **2 / 826 ms** | 450% | 73% |
+
+Half the cores was still too many: the 14 "cores" Docker reports are hyperthreads, shared with
+Postgres, the scorer and k6. The default is now a quarter of the cores (at least 1).
+
+**Not built, for later:** rate-limiting sign-ups per address (like logins) and a CAPTCHA, which
+stop a script before it reaches bcrypt; scaling out to several `core-service` copies. Not an
+option: lowering the bcrypt cost, which trades password safety for speed.
+
+### Finding 2: the next limit is Postgres
 
 At 32×, RabbitMQ used 117% CPU (quorum queues write every message to disk) and Postgres 199%.
-Both were still fine, but they would be the next limits after sign-ups.
+With bcrypt contained, 64× is now limited by **Postgres (552% CPU)** while Java sits at 454%.
+The likely main cost: every page of a list also counts its total rows. The ranked page itself
+takes 0.07 ms (it reads 20 rows from the index), but its count covers *every* application of the
+job: 2.3 ms for the 10,536 of the test job, asked 640 times a second at 64×. That grows with the
+job. Options for later: cache counts for a few seconds, or show "next page" without a total.
 
 ## Scoring throughput
 
