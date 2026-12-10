@@ -240,3 +240,12 @@
 }
 .danger-btn:hover { background: #991b1b; }
 .danger-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* ---------- "Show password" checkbox (login and sign-up) ---------- */
+.apply-form label.show-password {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+.apply-form label.show-password input { width: auto; margin: 0; padding: 0; }
