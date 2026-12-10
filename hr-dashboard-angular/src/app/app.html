@@ -20,7 +20,8 @@
   } @else if (user() === null) {
     <app-login (loggedIn)="onLoggedIn($event)" />
   } @else {
-  <app-assistant />
+  <app-suggestions #suggestions (decided)="showCandidatePage(candidatePage().page)" />
+  <app-assistant (suggested)="suggestions.reload()" />
   <app-resume-search [jobId]="selectedJobId()" />
 
   <div class="grid">

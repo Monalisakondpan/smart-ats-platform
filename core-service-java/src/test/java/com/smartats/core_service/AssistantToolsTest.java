@@ -1,14 +1,17 @@
 package com.smartats.core_service;
 
 import com.smartats.core_service.assistant.AssistantTools;
+import com.smartats.core_service.assistant.ChatModel;
 import com.smartats.core_service.dto.ApplicationResponse;
 import com.smartats.core_service.dto.PageResponse;
+import com.smartats.core_service.dto.SuggestionResponse;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.security.AuthUser;
 import com.smartats.core_service.service.AiAnalysisService;
 import com.smartats.core_service.service.ApplicationService;
 import com.smartats.core_service.service.JobService;
 import com.smartats.core_service.service.ResumeSearchService;
+import com.smartats.core_service.service.SuggestionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -41,6 +44,7 @@ class AssistantToolsTest {
     ApplicationService applications;
     AiAnalysisService analyses;
     ResumeSearchService search;
+    SuggestionService suggestions;
     AssistantTools tools;
 
     @BeforeEach
@@ -49,16 +53,38 @@ class AssistantToolsTest {
         applications = mock(ApplicationService.class);
         analyses = mock(AiAnalysisService.class);
         search = mock(ResumeSearchService.class);
-        tools = new AssistantTools(jobs, applications, analyses, search, JsonMapper.builder().build());
+        suggestions = mock(SuggestionService.class);
+        ChatModel model = mock(ChatModel.class);
+        when(model.modelName()).thenReturn("fake-model");
+        tools = new AssistantTools(jobs, applications, analyses, search, suggestions, model, JsonMapper.builder().build());
     }
 
     @SuppressWarnings("unchecked")
     @Test
-    void onlyFourToolsAndNoneOfThemChangesAnything() {
+    void fourToolsReadAndTheOnlyOtherOneCanJustProposeAForwardMove() {
         Set<String> names = tools.definitions().stream()
                 .map(tool -> (String) ((Map<String, Object>) tool.get("function")).get("name"))
                 .collect(Collectors.toSet());
-        assertEquals(Set.of("list_my_jobs", "get_ranked_candidates", "get_ai_analysis", "search_resumes"), names);
+        assertEquals(Set.of("list_my_jobs", "get_ranked_candidates", "get_ai_analysis", "search_resumes",
+                "suggest_stage_change"), names);
+        String suggest = tools.definitions().toString();
+        assertTrue(suggest.contains("enum=[") && suggest.contains("INTERVIEW") && !suggest.contains("REJECTED,")
+                && !suggest.contains("OFFER,"));
+    }
+
+    @Test
+    void aSuggestionIsSavedForApprovalWithTheModelName() {
+        when(suggestions.suggest(PRIYA, 41898, "INTERVIEW", "Has every required skill.", "fake-model"))
+                .thenReturn(new SuggestionResponse(5, 41898, "Farhan Ali", 1, "Backend", "SCREENING", "INTERVIEW",
+                        "Has every required skill.", "fake-model", "PENDING", LocalDateTime.now(), null));
+
+        AssistantTools.Result result = tools.run("suggest_stage_change",
+                "{\"application_id\":41898,\"to_stage\":\"INTERVIEW\",\"reason\":\"Has every required skill.\"}", PRIYA);
+
+        assertTrue(result.ok());
+        assertEquals("suggested interview, awaiting approval", result.note());
+        assertTrue(result.json().contains("Nothing has changed until the recruiter approves it."));
+        verifyNoInteractions(applications); // the tool never moves a candidate itself
     }
 
     @Test
@@ -105,6 +131,6 @@ class AssistantToolsTest {
         AssistantTools.Result unknown = tools.run("move_to_interview", "{\"application_id\":1}", PRIYA);
         assertFalse(unknown.ok());
         assertEquals("unknown tool", unknown.note());
-        verifyNoInteractions(applications, analyses, jobs, search);
+        verifyNoInteractions(applications, analyses, jobs, search, suggestions);
     }
 }

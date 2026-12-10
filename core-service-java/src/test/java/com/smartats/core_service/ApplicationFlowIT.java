@@ -469,6 +469,72 @@ class ApplicationFlowIT {
                 .isEqualTo(401);
     }
 
+    @Test
+    void aiSuggestionsChangeNothingUntilTheRecruiterApproves() throws Exception {
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int app = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body()); // stays APPLIED (no scorer here)
+
+        // The model proposes a move. The candidate does NOT move.
+        LLM_REPLIES.add(toolCall("s1", "suggest_stage_change", "{\\\"application_id\\\":" + app
+                + ",\\\"to_stage\\\":\\\"SCREENING\\\",\\\"reason\\\":\\\"Resume lists every required skill.\\\"}"));
+        LLM_REPLIES.add(finalAnswer("I suggested moving them to screening; it awaits your approval."));
+        assertThat(priya.post("/api/assistant/ask", "{\"question\":\"Move the new applicant forward\"}").body())
+                .contains("\"tool\":\"suggest_stage_change\"", "\"ok\":true", "awaiting approval");
+        assertThat(stageOf(app)).isEqualTo("APPLIED");
+
+        String pending = priya.get("/api/suggestions").body();
+        assertThat(pending).contains("\"applicationId\":" + app, "\"status\":\"PENDING\"", "\"toStage\":\"SCREENING\"",
+                "\"reason\":\"Resume lists every required skill.\"", "\"model\":\"openai/gpt-oss-20b\"");
+        int suggestion = Integer.parseInt(find(pending, "\"id\":(\\d+),\"applicationId\":" + app));
+
+        // The AI may not propose a rejection, and a second open suggestion is refused.
+        LLM_REPLIES.add(toolCall("s2", "suggest_stage_change", "{\\\"application_id\\\":" + app
+                + ",\\\"to_stage\\\":\\\"REJECTED\\\",\\\"reason\\\":\\\"Missing too many skills.\\\"}"));
+        LLM_REPLIES.add(finalAnswer("I cannot suggest rejections."));
+        assertThat(priya.post("/api/assistant/ask", "{\"question\":\"Reject them\"}").body()).contains("\"ok\":false");
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO ai_suggestions (application_id, from_stage, to_stage, "
+                + "reason, model, requested_by, created_at) VALUES (?, 'INTERVIEW', 'OFFER', 'x', 'm', ?, now())",
+                app, priya.userId())).isInstanceOf(DataIntegrityViolationException.class); // the database refuses too
+
+        // Nobody else can see or decide it.
+        Session other = newRecruiter();
+        assertThat(other.get("/api/suggestions").body()).doesNotContain("\"applicationId\":" + app + ",");
+        assertThat(other.post("/api/suggestions/" + suggestion + "/approve", "{}").statusCode()).isEqualTo(404);
+        assertThat(newCandidate().get("/api/suggestions").statusCode()).isEqualTo(403);
+        assertThat(stageOf(app)).isEqualTo("APPLIED");
+
+        // Priya approves: now the candidate moves, and the decision is on record.
+        HttpResponse<String> approved = priya.post("/api/suggestions/" + suggestion + "/approve", "{}");
+        assertThat(approved.statusCode()).isEqualTo(200);
+        assertThat(approved.body()).contains("\"status\":\"APPROVED\"");
+        assertThat(stageOf(app)).isEqualTo("SCREENING");
+        assertThat(jdbc.queryForObject("SELECT decided_by FROM ai_suggestions WHERE id = ?", Integer.class, suggestion))
+                .isEqualTo(priya.userId());
+        assertThat(priya.post("/api/suggestions/" + suggestion + "/approve", "{}").statusCode()).isEqualTo(409);
+
+        // A suggestion that no longer fits (she rejected the candidate by hand meanwhile) moves nobody.
+        int next = jdbc.queryForObject("INSERT INTO ai_suggestions (application_id, from_stage, to_stage, reason, "
+                + "model, requested_by, created_at) VALUES (?, 'SCREENING', 'INTERVIEW', 'Strong backend resume.', 'm', ?, "
+                + "now()) RETURNING id", Integer.class, app, priya.userId());
+        assertThat(priya.patch("/api/applications/" + app + "/stage", "{\"stage\":\"REJECTED\"}").statusCode()).isEqualTo(200);
+        assertThat(priya.post("/api/suggestions/" + next + "/approve", "{}").body()).contains("\"status\":\"OUTDATED\"");
+        assertThat(stageOf(app)).isEqualTo("REJECTED");
+
+        // Declining is recorded and moves nobody.
+        int third = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        int declined = jdbc.queryForObject("INSERT INTO ai_suggestions (application_id, from_stage, to_stage, reason, "
+                + "model, requested_by, created_at) VALUES (?, 'APPLIED', 'SCREENING', 'Looks promising.', 'm', ?, now()) "
+                + "RETURNING id", Integer.class, third, priya.userId());
+        assertThat(priya.post("/api/suggestions/" + declined + "/decline", "{}").body()).contains("\"status\":\"DECLINED\"");
+        assertThat(stageOf(third)).isEqualTo("APPLIED");
+    }
+
+    private static String find(String text, String regex) {
+        Matcher m = Pattern.compile(regex).matcher(text);
+        assertThat(m.find()).as("%s in %s", regex, text).isTrue();
+        return m.group(1);
+    }
+
     private static String[] toolCall(String id, String tool, String argumentsJson) {
         return new String[] {"200", "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\","
                 + "\"content\":null,\"tool_calls\":[{\"id\":\"" + id + "\",\"type\":\"function\",\"function\":"

@@ -325,3 +325,11 @@
 .assistant-steps ol { margin: 6px 0 0; padding-left: 20px; }
 .assistant-steps .step-failed { color: #b91c1c; }
 .ai-footnote { font-size: 12px; color: #64748b; margin: 8px 0 0; }
+
+/* AI suggestions awaiting approval (Phase 5) */
+.suggestions-panel { margin-bottom: 20px; border-left: 4px solid #4338ca; }
+.suggestion-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.suggestion-list li { padding: 12px 0; border-top: 1px solid #e2e8f0; }
+.suggestion-move { margin-top: 4px; font-size: 14px; }
+.suggestion-reason { margin: 6px 0; color: #334155; font-style: italic; }
+.suggestion-actions { display: flex; gap: 8px; align-items: center; }

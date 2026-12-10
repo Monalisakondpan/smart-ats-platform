@@ -102,6 +102,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/applications/*/ai-analysis").hasRole("RECRUITER")
                         .requestMatchers(HttpMethod.GET, "/api/search/**").hasRole("RECRUITER")
                         .requestMatchers(HttpMethod.POST, "/api/assistant/**").hasRole("RECRUITER")
+                        .requestMatchers("/api/suggestions/**", "/api/suggestions").hasRole("RECRUITER")
                         .requestMatchers(HttpMethod.PATCH, "/api/applications/**").hasRole("RECRUITER")
                         // candidates only
                         .requestMatchers(HttpMethod.POST, "/api/applications").hasRole("CANDIDATE")

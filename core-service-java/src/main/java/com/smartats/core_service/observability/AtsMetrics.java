@@ -51,7 +51,11 @@ public class AtsMetrics {
             assistantQuestionCounter(outcome);
         }
         assistantTokens();
-        for (String tool : List.of("list_my_jobs", "get_ranked_candidates", "get_ai_analysis", "search_resumes")) {
+        for (String event : List.of("created", "approved", "declined", "outdated")) {
+            aiSuggestionCounter(event);
+        }
+        for (String tool : List.of("list_my_jobs", "get_ranked_candidates", "get_ai_analysis", "search_resumes",
+                "suggest_stage_change")) {
             assistantToolCounter(tool, true);
             assistantToolCounter(tool, false);
         }
@@ -93,6 +97,16 @@ public class AtsMetrics {
     public void assistantQuestion(String outcome, int tokens) {
         assistantQuestionCounter(outcome).increment();
         assistantTokens().increment(tokens);
+    }
+
+    /** An AI suggestion's life: created, then approved, declined or outdated (a fixed set). */
+    public void aiSuggestion(String event) {
+        aiSuggestionCounter(event).increment();
+    }
+
+    private Counter aiSuggestionCounter(String event) {
+        return Counter.builder("ats.ai.suggestions").description("AI suggestions: created and what recruiters decided")
+                .tag("event", event).register(registry);
     }
 
     private Counter assistantQuestionCounter(String outcome) {

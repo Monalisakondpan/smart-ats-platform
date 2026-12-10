@@ -49,3 +49,25 @@ CREATE TABLE IF NOT EXISTS search_index_queue (
     next_attempt_at TIMESTAMP NOT NULL DEFAULT now(),
     error           TEXT
 );
+
+-- AI suggestions awaiting a person's approval (Phase 5). The assistant may only PROPOSE moving a
+-- candidate forward; nothing changes until the job's recruiter approves. Every row is kept as
+-- the record of what the AI proposed, why, and who decided what, when.
+CREATE TABLE IF NOT EXISTS ai_suggestions (
+    id              SERIAL PRIMARY KEY,
+    application_id  INT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+    from_stage      VARCHAR(50) NOT NULL,          -- the stage when it was proposed
+    to_stage        VARCHAR(50) NOT NULL
+        CHECK (to_stage IN ('SCREENING', 'INTERVIEW')), -- never REJECTED or OFFER
+    reason          TEXT NOT NULL,
+    model           VARCHAR(100) NOT NULL,
+    requested_by    INT NOT NULL REFERENCES users(id), -- the recruiter whose question led to it
+    status          VARCHAR(20) NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'APPROVED', 'DECLINED', 'OUTDATED')),
+    decided_by      INT REFERENCES users(id),
+    decided_at      TIMESTAMP,
+    created_at      TIMESTAMP NOT NULL
+);
+-- At most one open suggestion per application, enforced by the database.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_suggestions_one_pending
+    ON ai_suggestions (application_id) WHERE status = 'PENDING';

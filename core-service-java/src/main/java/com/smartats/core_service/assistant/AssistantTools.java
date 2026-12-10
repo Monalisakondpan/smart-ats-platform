@@ -4,6 +4,7 @@ import com.smartats.core_service.dto.AiAnalysisResponse;
 import com.smartats.core_service.dto.ApplicationResponse;
 import com.smartats.core_service.dto.PageResponse;
 import com.smartats.core_service.dto.ResumeSearchResponse;
+import com.smartats.core_service.dto.SuggestionResponse;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.security.AuthUser;
@@ -11,6 +12,7 @@ import com.smartats.core_service.service.AiAnalysisService;
 import com.smartats.core_service.service.ApplicationService;
 import com.smartats.core_service.service.JobService;
 import com.smartats.core_service.service.ResumeSearchService;
+import com.smartats.core_service.service.SuggestionService;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -41,14 +43,19 @@ public class AssistantTools {
     private final ApplicationService applications;
     private final AiAnalysisService analyses;
     private final ResumeSearchService search;
+    private final SuggestionService suggestions;
+    private final ChatModel model;
     private final JsonMapper json;
 
     public AssistantTools(JobService jobs, ApplicationService applications, AiAnalysisService analyses,
-                          ResumeSearchService search, JsonMapper json) {
+                          ResumeSearchService search, SuggestionService suggestions, ChatModel model,
+                          JsonMapper json) {
         this.jobs = jobs;
         this.applications = applications;
         this.analyses = analyses;
         this.search = search;
+        this.suggestions = suggestions;
+        this.model = model;
         this.json = json;
     }
 
@@ -70,7 +77,15 @@ public class AssistantTools {
                 tool("search_resumes",
                         "Search the resumes sent to the recruiter's jobs by meaning and by words. Returns the best "
                                 + "matching passage of each resume.",
-                        Map.of("query", Map.of("type", "string"), "job_id", Map.of("type", "integer")), "query"));
+                        Map.of("query", Map.of("type", "string"), "job_id", Map.of("type", "integer")), "query"),
+                tool("suggest_stage_change",
+                        "PROPOSE moving one candidate forward. It does not move them: the recruiter must approve "
+                                + "it in the dashboard. Only SCREENING or INTERVIEW; never rejections or offers. "
+                                + "Give a short, job-related reason based on what the tools returned.",
+                        Map.of("application_id", Map.of("type", "integer"),
+                                "to_stage", Map.of("type", "string", "enum", List.copyOf(SuggestionService.AI_MAY_SUGGEST)),
+                                "reason", Map.of("type", "string")),
+                        "application_id", "to_stage", "reason"));
     }
 
     public Result run(String name, String argumentsJson, AuthUser recruiter) {
@@ -88,6 +103,8 @@ public class AssistantTools {
                 case "get_ai_analysis" -> aiAnalysis(recruiter, requiredInt(args, "application_id"));
                 case "search_resumes" -> searchResumes(recruiter, args.path("query").asString(""),
                         args.path("job_id").isIntegralNumber() ? args.path("job_id").asInt() : null);
+                case "suggest_stage_change" -> suggest(recruiter, requiredInt(args, "application_id"),
+                        args.path("to_stage").asString(""), args.path("reason").asString(""));
                 default -> error("There is no tool called " + name + ".", "unknown tool");
             };
         } catch (ApiException e) { // not found, not allowed, bad input: tell the model, do not fail
@@ -129,6 +146,13 @@ public class AssistantTools {
                 .toList();
         return ok(Map.of("query", found.query(), "results", list),
                 list.size() + (list.size() == 1 ? " resume" : " resumes"));
+    }
+
+    private Result suggest(AuthUser recruiter, int applicationId, String toStage, String reason) {
+        SuggestionResponse created = suggestions.suggest(recruiter, applicationId, toStage, reason, model.modelName());
+        return ok(map("suggestion_id", created.id(), "status", "PENDING",
+                        "message", "Saved as a suggestion. Nothing has changed until the recruiter approves it."),
+                "suggested " + created.toStage().toLowerCase() + ", awaiting approval");
     }
 
     private Result ok(Object value, String note) {

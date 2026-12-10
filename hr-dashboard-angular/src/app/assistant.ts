@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { API_BASE, errorMessage } from './api';
@@ -28,7 +28,7 @@ export interface AssistantAnswer {
   template: `
     <section class="panel assistant-panel" aria-labelledby="assistant-title">
       <h2 id="assistant-title">Ask the assistant</h2>
-      <p class="ai-label">AI assistant · read-only · it can look things up, it cannot change anything</p>
+      <p class="ai-label">AI assistant · it can look things up and propose moves; only you can approve them</p>
       <form class="search-form" (ngSubmit)="ask()">
         <label class="visually-hidden" for="assistant-question">Your question about your jobs and candidates</label>
         <input id="assistant-question" type="text" name="question" [(ngModel)]="question" maxlength="500"
@@ -62,6 +62,9 @@ export interface AssistantAnswer {
 export class Assistant {
   private http = inject(HttpClient);
 
+  /** Emitted when the answer created a suggestion, so the approval list can show it. */
+  suggested = output<void>();
+
   question = '';
   asking = signal(false);
   error = signal('');
@@ -80,6 +83,9 @@ export class Assistant {
       next: (reply) => {
         this.reply.set(reply);
         this.asking.set(false);
+        if (reply.steps.some((step) => step.tool === 'suggest_stage_change' && step.ok)) {
+          this.suggested.emit();
+        }
       },
       error: (err) => {
         this.error.set(errorMessage(err, 'The assistant could not answer.'));
@@ -95,6 +101,7 @@ export class Assistant {
       get_ranked_candidates: 'read the ranked candidates',
       get_ai_analysis: 'read an AI analysis',
       search_resumes: 'searched the resumes',
+      suggest_stage_change: 'proposed a move (needs your approval)',
     };
     return labels[tool] ?? tool;
   }
