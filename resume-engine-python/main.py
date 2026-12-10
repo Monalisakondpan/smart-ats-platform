@@ -125,6 +125,10 @@ PROCESSING_SECONDS = Histogram(
     "Time to read, score and save one resume",
     buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
 )
+# Create every outcome at 0 now. A counter that first appears already at 1 has no earlier value
+# to compare with, so Prometheus' increase() would miss that first resume.
+for _outcome in ("done", "no_text", "failed", "retried"):
+    RESUMES_PROCESSED.labels(outcome=_outcome)
 
 
 class PermanentError(Exception):

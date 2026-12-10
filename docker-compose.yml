@@ -135,6 +135,36 @@ services:
     networks:
       - ats-network
 
+  grafana:
+    image: grafana/grafana:12.3.0 # pinned
+    container_name: ats-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # No default password: compose refuses to start until GRAFANA_ADMIN_PASSWORD is set in .env
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env (see .env.example)}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false" # do not phone home
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/smart-ats-overview.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro # data source + dashboard loader
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro # the dashboards, from git
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000" # this computer only
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ats-network
+
   # ---------------------------------------------------------------- web UIs
   candidate-portal:
     build: ./candidate-portal-react
@@ -169,6 +199,7 @@ services:
 volumes:
   postgres_data:
   prometheus_data:
+  grafana_data:
   resume_uploads: # shared by Java (writes) and Python (reads)
 
 networks:

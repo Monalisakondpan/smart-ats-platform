@@ -31,7 +31,6 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -268,7 +267,7 @@ class ApplicationServiceAccessTest {
         void anotherRecruiterCannotMoveAStageAndNothingIsSaved() {
             assertNotFound(() -> service.updateStage(100, "REJECTED", ARJUN));
             verify(applications, never()).save(any());
-            assertNull(registry.find("ats.stage.changes").counter()); // a refused move is not counted
+            assertEquals(0.0, registry.get("ats.stage.changes").tag("to", "REJECTED").counter().count()); // not counted
         }
 
         @Test

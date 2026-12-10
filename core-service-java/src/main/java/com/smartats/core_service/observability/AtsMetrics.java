@@ -2,6 +2,7 @@ package com.smartats.core_service.observability;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.List;
 import org.springframework.stereotype.Component;
 
 /**
@@ -34,6 +35,11 @@ public class AtsMetrics {
                 .register(registry);
         this.loginSuccesses = login("success");
         this.loginFailures = login("failure");
+        // Create every stage counter at 0 now. A counter that first appears already at 1 has no
+        // earlier value to compare with, so Prometheus' increase() would miss the first move.
+        for (String stage : List.of("SCREENING", "INTERVIEW", "OFFER", "REJECTED")) {
+            stageCounter(stage);
+        }
     }
 
     public void applicationSubmitted() {
@@ -51,11 +57,14 @@ public class AtsMetrics {
 
     /** Stage names come from StageRules, a fixed set of five, so they are safe as a label. */
     public void stageChanged(String toStage) {
-        Counter.builder("ats.stage.changes")
+        stageCounter(toStage).increment();
+    }
+
+    private Counter stageCounter(String stage) {
+        return Counter.builder("ats.stage.changes")
                 .description("Applications moved to a new stage by a recruiter")
-                .tag("to", toStage)
-                .register(registry) // returns the existing counter after the first time
-                .increment();
+                .tag("to", stage)
+                .register(registry); // returns the existing counter after the first time
     }
 
     private Counter login(String outcome) {
