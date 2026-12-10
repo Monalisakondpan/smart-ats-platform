@@ -1,0 +1,10 @@
+Hana Sato
+hana.sato@example.com | +91 90000 99999
+Frontend developer, 3 years
+Experience
+- Built the booking screens in Vue.js (no React experience yet).
+- Migrated the codebase from JavaScript to TS and turned on strict mode.
+- Added screen-reader labels and full keyboard navigation (a11y audit passed).
+- Turned mockups from Sketch and Adobe XD into components.
+- Queried our GraphQL gateway from the client; end-to-end tests with Playwright.
+Skills: Vue.js, TS, a11y, GraphQL, Playwright

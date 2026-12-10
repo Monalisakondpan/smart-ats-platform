@@ -12,11 +12,14 @@ from pathlib import Path
 
 import pika
 import psycopg2
-from fastapi import FastAPI, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import Counter, Histogram, make_asgi_app
+from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
+import ai_analysis as ai
+import search_index
 from dsa_matcher import CandidateRanking, calculate_match_score
 
 # ---------------------------------------------------------------- logging
@@ -100,6 +103,23 @@ UPLOADS_DIR = Path(
 
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:4200").split(",")
 
+# ---------------------------------------------------------------- AI analysis (optional)
+# Any service that speaks the OpenAI chat-completions format. No key = AI analysis switched off;
+# keyword scoring works exactly the same either way.
+LLM_API_KEY = os.getenv("LLM_API_KEY", "").strip()
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
+LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
+AI_ENABLED = bool(LLM_API_KEY)
+AI_MAX_ATTEMPTS = 4
+# At most one model call per this many seconds: free tiers limit requests (and tokens) per minute.
+AI_MIN_INTERVAL_SECONDS = float(os.getenv("AI_MIN_INTERVAL_SECONDS", "3"))
+AI_IDLE_POLL_SECONDS = 2.0
+
+# ---------------------------------------------------------------- resume search index
+# Local embedding model, no key needed. Off = no new resumes are indexed (search shows older ones).
+SEARCH_INDEX_ENABLED = os.getenv("SEARCH_INDEX_ENABLED", "true").lower() == "true"
+INDEX_MAX_ATTEMPTS = 3
+
 # ---------------------------------------------------------------- queues
 # resume.parse.queue   new resumes. Java publishes here; the scoring workers read it.
 # resume.parse.retry   waiting room. Nobody reads it: RabbitMQ holds each message RETRY_DELAY_MS,
@@ -169,6 +189,42 @@ for _outcome in ("done", "no_text", "failed", "retried"):
     RESUMES_PROCESSED.labels(outcome=_outcome)
 
 
+AI_ANALYSES = Counter(
+    "ats_ai_analyses",  # published as ats_ai_analyses_total
+    "AI resume analyses, by outcome",
+    ["outcome"],  # done | retried | failed
+)
+for _outcome in ("done", "retried", "failed"):
+    AI_ANALYSES.labels(outcome=_outcome)
+AI_UNVERIFIED = Counter(
+    "ats_ai_unverified_evidence",
+    "Skills the model called found, with a quote that is not in the resume (dropped)",
+)
+AI_TOKENS = Counter("ats_ai_tokens", "Tokens sent to and received from the model", ["kind"])
+for _kind in ("prompt", "completion"):
+    AI_TOKENS.labels(kind=_kind)
+AI_REQUEST_SECONDS = Histogram(
+    "ats_ai_request_seconds",
+    "Time for one model call",
+    buckets=(0.25, 0.5, 1, 2, 4, 8, 15, 30),
+)
+
+
+RESUMES_INDEXED = Counter(
+    "ats_search_indexed",
+    "Resumes split into passages and embedded for search, by outcome",
+    ["outcome"],  # done | retried | failed
+)
+for _outcome in ("done", "retried", "failed"):
+    RESUMES_INDEXED.labels(outcome=_outcome)
+EMBEDDING_SECONDS = Histogram(
+    "ats_embedding_seconds",
+    "Time to embed one resume's passages, or one search question",
+    ["kind"],  # resume | query
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5),
+)
+
+
 class PermanentError(Exception):
     """Retrying will never help (bad file, missing job, bad message)."""
 
@@ -177,7 +233,7 @@ class PermanentError(Exception):
 # Connections are reused. Opening one costs ~5 ms (network + password check), a third of the
 # time to score one resume (measured, see docs/performance.md). Idle ones wait here; at most one
 # per worker plus one (health checks) is kept, any extra is closed after use.
-_idle_connections: queue.LifoQueue = queue.LifoQueue(maxsize=SCORING_WORKERS + 1)
+_idle_connections: queue.LifoQueue = queue.LifoQueue(maxsize=SCORING_WORKERS + 3)  # + health, AI, indexer
 
 
 def _connect():
@@ -234,6 +290,16 @@ def extract_text_from_pdf(pdf_path: Path) -> str:
         raise PermanentError(f"Cannot read PDF: {exc}") from exc
 
 
+def resume_path(resume_file: str) -> Path:
+    pdf_path = (UPLOADS_DIR / resume_file).resolve()
+    # Never read outside the uploads folder, whatever the message or database says.
+    if not pdf_path.is_relative_to(UPLOADS_DIR):
+        raise PermanentError(f"Path escapes uploads dir: {resume_file}")
+    if not pdf_path.is_file():
+        raise PermanentError(f"File not found: {pdf_path}")
+    return pdf_path
+
+
 def process_resume_event(payload: dict) -> str:
     try:
         application_id = int(payload["applicationId"])
@@ -242,13 +308,7 @@ def process_resume_event(payload: dict) -> str:
     except (KeyError, TypeError, ValueError) as exc:
         raise PermanentError(f"Bad message shape: {exc}") from exc
 
-    pdf_path = (UPLOADS_DIR / resume_file).resolve()
-
-    # Never read outside the uploads folder, whatever the message says.
-    if not pdf_path.is_relative_to(UPLOADS_DIR):
-        raise PermanentError(f"Path escapes uploads dir: {resume_file}")
-    if not pdf_path.is_file():
-        raise PermanentError(f"File not found: {pdf_path}")
+    pdf_path = resume_path(resume_file)
 
     log.info("Processing application #%s -> %s", application_id, resume_file)
 
@@ -287,6 +347,17 @@ def process_resume_event(payload: dict) -> str:
         )
         if cur.rowcount == 0:
             raise PermanentError(f"Application #{application_id} not found")
+
+        # Put it on the AI worker's to-do list, in the same transaction as the score. Scoring
+        # never waits for the model: that happens later, at the pace the model service allows.
+        # A replayed message does not queue it twice.
+        if AI_ENABLED and has_text:
+            cur.execute("INSERT INTO ai_analyses (application_id) VALUES (%s) ON CONFLICT DO NOTHING;",
+                        (application_id,))
+        # The same for the search index (a replayed message re-indexes: same result, no duplicates).
+        if SEARCH_INDEX_ENABLED and has_text:
+            cur.execute("INSERT INTO search_index_queue (application_id) VALUES (%s) ON CONFLICT DO NOTHING;",
+                        (application_id,))
 
     with rankings_lock:
         job_rankings.setdefault(job_id, CandidateRanking()).push(score, application_id, resume_file)
@@ -441,6 +512,183 @@ def start_rabbitmq_consumer(worker: int) -> None:
             time.sleep(3)
 
 
+# ---------------------------------------------------------------- AI worker
+def claim_next_analysis() -> tuple[int, int] | None:
+    """The next PENDING analysis that is due, as (application id, attempt number), or None.
+    Counting the attempt first means a crash halfway still counts, so one bad resume cannot
+    loop forever. SKIP LOCKED lets several workers share the list without taking the same row."""
+    with db_cursor() as cur:
+        cur.execute("""
+            UPDATE ai_analyses SET attempts = attempts + 1, updated_at = now()
+            WHERE application_id = (
+                SELECT application_id FROM ai_analyses
+                WHERE status = 'PENDING' AND next_attempt_at <= now()
+                ORDER BY next_attempt_at LIMIT 1
+                FOR UPDATE SKIP LOCKED)
+            RETURNING application_id, attempts;
+        """)
+        return cur.fetchone()
+
+
+def retry_delay_seconds(attempt: int, retry_after: float | None) -> float:
+    """30 s, 60 s, 120 s... (at most 10 min), or longer if the service asked for that."""
+    return max(retry_after or 0, min(600, 30 * 2 ** (attempt - 1)))
+
+
+def run_analysis(client, application_id: int, attempt: int) -> str:
+    """Analyse one application and store the result. Returns the outcome for the metrics."""
+    try:
+        with db_cursor() as cur:
+            cur.execute("""
+                SELECT a.resume_file_path, j.title, j.description, j.required_skills
+                FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.id = %s;
+            """, (application_id,))
+            row = cur.fetchone()
+        if row is None:
+            raise PermanentError("application no longer exists")
+        resume_file, title, description, skills = row
+        resume_text = extract_text_from_pdf(resume_path(resume_file))
+
+        started = time.perf_counter()
+        try:
+            analysis, reply = ai.analyse(client, title, description, list(skills or []), resume_text)
+        finally:
+            AI_REQUEST_SECONDS.observe(time.perf_counter() - started)
+    except (ai.TransientLlmError, psycopg2.OperationalError) as exc:
+        if attempt < AI_MAX_ATTEMPTS:
+            delay = retry_delay_seconds(attempt, getattr(exc, "retry_after", None))
+            log.warning("AI analysis of application #%s failed (attempt %s), retry in %.0fs: %s",
+                        application_id, attempt, delay, exc)
+            with db_cursor() as cur:
+                cur.execute("UPDATE ai_analyses SET next_attempt_at = now() + make_interval(secs => %s), "
+                            "error = %s, updated_at = now() WHERE application_id = %s;",
+                            (delay, str(exc)[:500], application_id))
+            return "retried"
+        return _fail_analysis(application_id, f"gave up after {attempt} attempts: {exc}")
+    except (ai.PermanentLlmError, PermanentError) as exc:
+        return _fail_analysis(application_id, str(exc))
+
+    AI_TOKENS.labels(kind="prompt").inc(reply.prompt_tokens)
+    AI_TOKENS.labels(kind="completion").inc(reply.completion_tokens)
+    AI_UNVERIFIED.inc(analysis.unverified)
+    with db_cursor() as cur:
+        cur.execute("""
+            UPDATE ai_analyses SET status = 'DONE', model = %s, prompt_version = %s, summary = %s,
+                skills = %s, unverified_count = %s, error = NULL, updated_at = now()
+            WHERE application_id = %s;
+        """, (client.model, ai.PROMPT_VERSION, analysis.summary,
+              json.dumps([s.as_dict() for s in analysis.skills]), analysis.unverified, application_id))
+    found = sum(s.verdict == ai.FOUND for s in analysis.skills)
+    # Counts only: resume text and model output stay out of the logs (personal data).
+    log.info("AI analysis of application #%s done: %s/%s skills with evidence, %s unverified, %s+%s tokens",
+             application_id, found, len(analysis.skills), analysis.unverified,
+             reply.prompt_tokens, reply.completion_tokens)
+    return "done"
+
+
+def _fail_analysis(application_id: int, reason: str) -> str:
+    log.error("AI analysis of application #%s failed for good: %s", application_id, reason)
+    try:
+        with db_cursor() as cur:
+            cur.execute("UPDATE ai_analyses SET status = 'FAILED', error = %s, updated_at = now() "
+                        "WHERE application_id = %s;", (reason[:500], application_id))
+    except psycopg2.Error as exc:
+        log.warning("Could not mark AI analysis #%s as failed: %s", application_id, exc)
+    return "failed"
+
+
+def ai_worker(client) -> None:
+    """One thread, one model call at a time, at most one per AI_MIN_INTERVAL_SECONDS."""
+    log.info("AI analysis worker started (model %s)", client.model)
+    while True:
+        try:
+            claimed = claim_next_analysis()
+        except psycopg2.Error as exc:
+            log.warning("AI worker: database unavailable, waiting: %s", exc)
+            time.sleep(5)
+            continue
+        if claimed is None:
+            time.sleep(AI_IDLE_POLL_SECONDS)
+            continue
+        started = time.monotonic()
+        try:
+            AI_ANALYSES.labels(outcome=run_analysis(client, *claimed)).inc()
+        except Exception:  # never let one bad row stop the worker
+            log.exception("AI worker: unexpected error on application #%s", claimed[0])
+        time.sleep(max(0.0, AI_MIN_INTERVAL_SECONDS - (time.monotonic() - started)))
+
+
+# ---------------------------------------------------------------- search indexer
+embedder = search_index.Embedder()
+
+
+def claim_next_index_job() -> tuple[int, int] | None:
+    """Like claim_next_analysis: the next due resume to index, attempt counted first."""
+    with db_cursor() as cur:
+        cur.execute("""
+            UPDATE search_index_queue SET attempts = attempts + 1
+            WHERE application_id = (
+                SELECT application_id FROM search_index_queue
+                WHERE attempts < %s AND next_attempt_at <= now()
+                ORDER BY next_attempt_at LIMIT 1
+                FOR UPDATE SKIP LOCKED)
+            RETURNING application_id, attempts;
+        """, (INDEX_MAX_ATTEMPTS,))
+        return cur.fetchone()
+
+
+def index_resume(application_id: int, attempt: int) -> str:
+    """Split one resume into passages, embed them, replace its old passages. Returns the outcome."""
+    try:
+        with db_cursor() as cur:
+            cur.execute("SELECT resume_file_path FROM applications WHERE id = %s;", (application_id,))
+            row = cur.fetchone()
+        if row is None:
+            raise PermanentError("application no longer exists")
+        chunks = search_index.chunk_text(extract_text_from_pdf(resume_path(row[0])))
+        started = time.perf_counter()
+        vectors = embedder.passages(chunks) if chunks else []
+        EMBEDDING_SECONDS.labels(kind="resume").observe(time.perf_counter() - started)
+
+        with db_cursor() as cur:  # one transaction: old passages out, new ones in, queue row done
+            cur.execute("DELETE FROM resume_chunks WHERE application_id = %s;", (application_id,))
+            for number, (text, vector) in enumerate(zip(chunks, vectors, strict=True)):
+                cur.execute("INSERT INTO resume_chunks (application_id, chunk_no, content, embedding) "
+                            "VALUES (%s, %s, %s, %s::vector);",
+                            (application_id, number, text, search_index.to_pgvector(vector)))
+            cur.execute("DELETE FROM search_index_queue WHERE application_id = %s;", (application_id,))
+        log.info("Indexed application #%s for search: %s passages", application_id, len(chunks))
+        return "done"
+    except Exception as exc:  # noqa: BLE001 (any failure: record it, maybe retry, keep the worker alive)
+        permanent = isinstance(exc, PermanentError) or attempt >= INDEX_MAX_ATTEMPTS
+        log.warning("Indexing application #%s failed (attempt %s%s): %s", application_id, attempt,
+                    ", giving up" if permanent else "", exc)
+        try:
+            with db_cursor() as cur:
+                # Given up = attempts set to the limit, so it is never picked again but stays visible.
+                cur.execute("UPDATE search_index_queue SET error = %s, attempts = GREATEST(attempts, %s), "
+                            "next_attempt_at = now() + interval '1 minute' WHERE application_id = %s;",
+                            (str(exc)[:500], INDEX_MAX_ATTEMPTS if permanent else 0, application_id))
+        except psycopg2.Error:
+            pass
+        return "failed" if permanent else "retried"
+
+
+def search_indexer() -> None:
+    log.info("Search indexer started (model %s)", search_index.EMBEDDING_MODEL)
+    while True:
+        try:
+            claimed = claim_next_index_job()
+        except psycopg2.Error as exc:
+            log.warning("Search indexer: database unavailable, waiting: %s", exc)
+            time.sleep(5)
+            continue
+        if claimed is None:
+            time.sleep(1.0)
+            continue
+        RESUMES_INDEXED.labels(outcome=index_resume(*claimed)).inc()
+
+
 # ---------------------------------------------------------------- API
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -448,6 +696,13 @@ async def lifespan(_: FastAPI):
     for worker in range(1, SCORING_WORKERS + 1):
         threading.Thread(target=start_rabbitmq_consumer, args=(worker,), name=f"scoring-worker-{worker}",
                          daemon=True).start()
+    if SEARCH_INDEX_ENABLED:
+        threading.Thread(target=search_indexer, name="search-indexer", daemon=True).start()
+    if AI_ENABLED:
+        client = ai.OpenAICompatibleClient(LLM_BASE_URL, LLM_API_KEY, LLM_MODEL)
+        threading.Thread(target=ai_worker, args=(client,), name="ai-worker", daemon=True).start()
+    else:
+        log.info("AI analysis is off: no LLM_API_KEY set")
     yield
 
 
@@ -456,7 +711,7 @@ app = FastAPI(title="Smart ATS Resume Intelligence Engine", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
-    allow_methods=["GET"],
+    allow_methods=["GET"],  # browsers never get POST: /internal/embed is for Java only
     allow_headers=["*"],
 )
 
@@ -488,7 +743,28 @@ def readiness(response: Response):
     ready = all(state == "UP" for state in checks.values())
     if not ready:
         response.status_code = 503  # "not ready": Docker and monitoring treat it as unhealthy
-    return {"status": "UP" if ready else "DOWN", "checks": checks, "workers": f"{connected}/{SCORING_WORKERS}"}
+    # AI is optional, so it never makes the service "not ready"; shown for information only.
+    return {"status": "UP" if ready else "DOWN", "checks": checks, "workers": f"{connected}/{SCORING_WORKERS}",
+            "ai": "on" if AI_ENABLED else "off"}
+
+
+class EmbedRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=search_index.MAX_QUERY_CHARS)
+
+
+@app.post("/internal/embed")
+def embed_query(request: EmbedRequest):
+    """A search question as an embedding, for Java's search query. Only other containers can
+    reach this service (no published port); Java decides who may search what."""
+    started = time.perf_counter()
+    try:
+        vector = embedder.query(request.text)
+    except Exception as exc:
+        log.error("Embedding a search question failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Embedding model unavailable") from exc
+    finally:
+        EMBEDDING_SECONDS.labels(kind="query").observe(time.perf_counter() - started)
+    return {"model": search_index.EMBEDDING_MODEL, "embedding": vector}
 
 
 @app.get("/api/rankings/{job_id}")

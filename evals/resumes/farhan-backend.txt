@@ -1,0 +1,9 @@
+Farhan Ali
+farhan.ali@example.com | +91 90000 66666
+Backend engineer, 6 years
+Experience
+- Designed payment microservices in Java 21 and Spring Boot handling 3,000 requests per second.
+- Modelled the ledger in PostgreSQL with careful transactions and row locking.
+- Published domain events to RabbitMQ and made consumers idempotent.
+- Containerised every service with Docker and deployed them with Docker Compose and later Kubernetes.
+Skills: Java, Spring Boot, PostgreSQL, RabbitMQ, Docker, REST APIs

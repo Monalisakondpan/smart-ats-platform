@@ -268,6 +268,16 @@ public class ApplicationService {
         return false;
     }
 
+    /**
+     * The application, if this recruiter owns its job. Anyone else gets the same 404 as for an
+     * application that does not exist (no hint which ids are real).
+     */
+    public Application requireRecruiterAccess(Integer applicationId, AuthUser recruiter) {
+        return applicationRepository.findById(applicationId)
+                .filter(found -> ownsJob(found.getJobId(), recruiter))
+                .orElseThrow(() -> ApiException.notFound("Application not found."));
+    }
+
     /** True only for a logged-in recruiter who created this job. */
     private boolean ownsJob(Integer jobId, AuthUser recruiter) {
         if (jobId == null || recruiter == null || !recruiter.isRecruiter()) {

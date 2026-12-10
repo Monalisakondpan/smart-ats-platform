@@ -43,6 +43,9 @@ describe('App', () => {
   async function settle(fixture: Awaited<ReturnType<typeof render>>) {
     await fixture.whenStable();
     fixture.detectChanges();
+    // A logged-in dashboard also loads the AI suggestions awaiting approval (none here).
+    http.match(`${API_BASE}/suggestions`).forEach((req) => req.flush([]));
+    fixture.detectChanges();
     return (fixture.nativeElement as HTMLElement).textContent ?? '';
   }
 

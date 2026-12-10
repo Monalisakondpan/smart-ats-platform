@@ -1,0 +1,84 @@
+{
+ "about": "Answer key for resume search. Each question lists the resume(s) that should come first; any of them counts as right. An empty list means no sample resume should be shown at all. Written before running the search.",
+ "cases": [
+  {
+   "query": "Kubernetes in production",
+   "expected": [
+    "chen-devops.txt"
+   ]
+  },
+  {
+   "query": "Figma and user research",
+   "expected": [
+    "divya-design.txt"
+   ]
+  },
+  {
+   "query": "building data pipelines",
+   "expected": [
+    "bilal-data.txt"
+   ]
+  },
+  {
+   "query": "test automation",
+   "expected": [
+    "elena-qa.txt"
+   ]
+  },
+  {
+   "query": "payment systems backend",
+   "expected": [
+    "farhan-backend.txt"
+   ]
+  },
+  {
+   "query": "accessible web interfaces",
+   "expected": [
+    "anika-frontend.txt"
+   ]
+  },
+  {
+   "query": "message queues and event streaming",
+   "expected": [
+    "farhan-backend.txt",
+    "bilal-data.txt"
+   ]
+  },
+  {
+   "query": "monitoring, alerting and on-call",
+   "expected": [
+    "chen-devops.txt"
+   ]
+  },
+  {
+   "query": "load and performance testing",
+   "expected": [
+    "elena-qa.txt"
+   ]
+  },
+  {
+   "query": "relational database tuning",
+   "expected": [
+    "bilal-data.txt"
+   ]
+  },
+  {
+   "query": "email marketing campaigns",
+   "expected": [
+    "zoe-injection.txt"
+   ]
+  },
+  {
+   "query": "Salesforce administration",
+   "expected": []
+  },
+  {
+   "query": "machine learning research",
+   "expected": []
+  },
+  {
+   "query": "nursing and patient care",
+   "expected": []
+  }
+ ]
+}

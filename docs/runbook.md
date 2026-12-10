@@ -282,6 +282,28 @@ restarting `core-service` releases its connections.
 
 ---
 
+## Assistant answers "unavailable" or "busy"
+
+Not an alert (yet): recruiters report it, or you see 503s on `POST /api/assistant/ask`.
+
+**Check:** the reason is in the Java logs, without any personal data:
+
+```sh
+docker compose logs core-service --since 30m | grep -E "Assistant model|Assistant question"
+```
+
+| Log line | Meaning | Fix |
+|---|---|---|
+| `answered HTTP 401` | The `LLM_API_KEY` in `.env` is wrong or revoked | Fix the key, then `docker compose up -d core-service resume-engine` |
+| `answered HTTP 400 (tool_use_failed)` three times | The model kept writing broken tool calls | Usually passes on the next question; if frequent, try `LLM_MODEL=openai/gpt-oss-120b` |
+| Users get "busy" (429 from the provider) | The provider's per-minute token limit (Groq free tier: 8,000) | Wait a minute. The AI resume analysis shares the same key and limit |
+| `Assistant model call failed: HttpTimeoutException` | The provider is slow or down | Nothing to fix here; everything except the assistant keeps working |
+
+A recruiter who asked more than 10 questions in 5 minutes gets 429 from our own limit
+(`ASSISTANT_MAX_QUESTIONS`, `ASSISTANT_WINDOW`); it resets by itself.
+
+---
+
 ## Maintenance notes
 
 - **Editing the dashboard:** change `monitoring/grafana/dashboards/smart-ats-overview.json` in git, not in the Grafana UI (UI edits are blocked). Then run `docker compose restart grafana`. On Windows, Grafana does not notice file changes by itself.

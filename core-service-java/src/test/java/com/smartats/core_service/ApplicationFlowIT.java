@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.smartats.core_service.config.RabbitMQConfig;
 import com.smartats.core_service.security.AuthCookies;
 import com.smartats.core_service.service.AuthService;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -14,7 +16,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,6 +38,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
+import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
 /**
@@ -60,7 +65,8 @@ class ApplicationFlowIT {
 
     @Container
     @ServiceConnection
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
+            DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"))
             .withDatabaseName("smart_ats_db")
             .withCopyFileToContainer(MountableFile.forHostPath("../database/init.sql"),
                     "/docker-entrypoint-initdb.d/init.sql");
@@ -71,6 +77,18 @@ class ApplicationFlowIT {
 
     private static final Path UPLOADS = createUploadDir();
 
+    // A stand-in for the Python resume engine's /internal/embed: every question becomes [1, 0, 0, ...].
+    // embeddingUp = false makes it answer 503, like a resume engine that is down.
+    private static volatile boolean embeddingUp = true;
+    private static final HttpServer EMBEDDINGS = startFakeEmbeddingService();
+
+    // A stand-in for the LLM provider (Groq): answers with the scripted replies in order and keeps
+    // every request it received, so a test can check exactly what was sent out.
+    private static final ConcurrentLinkedDeque<String[]> LLM_REPLIES = new ConcurrentLinkedDeque<>(); // {status, body}
+    private static final List<String> LLM_REQUESTS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final List<String> LLM_AUTH_HEADERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final HttpServer LLM = startFakeLlm();
+
     @DynamicPropertySource
     static void uploadDir(DynamicPropertyRegistry registry) {
         registry.add("app.upload-dir", UPLOADS::toString);
@@ -78,6 +96,9 @@ class ApplicationFlowIT {
         // so the per-address limit is raised here to keep tests from blocking each other.
         // The per-account limit stays at its real value (5); LoginRateLimiterTest covers both limits.
         registry.add("app.auth.login.max-failures-per-address", () -> "1000");
+        registry.add("app.resume-engine.url", () -> "http://127.0.0.1:" + EMBEDDINGS.getAddress().getPort());
+        registry.add("app.llm.base-url", () -> "http://127.0.0.1:" + LLM.getAddress().getPort() + "/v1");
+        registry.add("app.llm.api-key", () -> "test-key");
     }
 
     @LocalServerPort
@@ -314,6 +335,281 @@ class ApplicationFlowIT {
         // Two days later (moved back in the database, instead of waiting), it is shown.
         jdbc.update("UPDATE applications SET stage_changed_at = stage_changed_at - INTERVAL '49 hours' WHERE id = ?", appId);
         assertThat(candidate.get("/api/applications/mine").body()).contains("\"stage\":\"REJECTED\"");
+    }
+
+    @Test
+    void onlyTheOwningRecruiterSeesTheAiAnalysisAndItIsReadFromTheRealTable() throws Exception {
+        Session candidate = newCandidate();
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int appId = idOf(candidate.apply(PRIYAS_JOB, PDF, Map.of()).body());
+
+        // Before the AI worker has a row: nothing to show yet.
+        assertThat(priya.get("/api/applications/" + appId + "/ai-analysis").body())
+                .contains("\"status\":\"NOT_AVAILABLE\"");
+
+        // What the Python AI worker writes (it does not run in this test), straight into the table.
+        jdbc.update("""
+                INSERT INTO ai_analyses (application_id, status, model, prompt_version, summary, skills, unverified_count)
+                VALUES (?, 'DONE', 'test-model', 'v1', 'Java backend developer.', ?::jsonb, 1)
+                """, appId, """
+                [{"skill":"Java","verdict":"FOUND","evidence":"Built APIs in Java 21."},
+                 {"skill":"Docker","verdict":"UNVERIFIED","evidence":"should never be shown"},
+                 {"skill":"Kafka","verdict":"MADE_UP","evidence":"x"}]""");
+
+        HttpResponse<String> analysis = priya.get("/api/applications/" + appId + "/ai-analysis");
+        assertThat(analysis.statusCode()).isEqualTo(200);
+        assertThat(analysis.body()).contains("\"status\":\"DONE\"", "\"model\":\"test-model\"",
+                "\"summary\":\"Java backend developer.\"",
+                "{\"skill\":\"Java\",\"verdict\":\"FOUND\",\"evidence\":\"Built APIs in Java 21.\"}",
+                "{\"skill\":\"Docker\",\"verdict\":\"UNVERIFIED\",\"evidence\":null}",
+                "{\"skill\":\"Kafka\",\"verdict\":\"UNVERIFIED\",\"evidence\":null}")
+                .doesNotContain("should never be shown");
+
+        // Another recruiter: same 404 as for an application that does not exist. A candidate: 403.
+        assertThat(newRecruiter().get("/api/applications/" + appId + "/ai-analysis").statusCode()).isEqualTo(404);
+        assertThat(priya.get("/api/applications/999999/ai-analysis").statusCode()).isEqualTo(404);
+        assertThat(candidate.get("/api/applications/" + appId + "/ai-analysis").statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void resumeSearchFindsByMeaningAndByWordsButOnlyInMyOwnJobs() throws Exception {
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        Session other = newRecruiter();
+        int otherJob = idOf(other.post("/api/jobs",
+                "{\"title\":\"Other team\",\"description\":\"d\",\"requiredSkills\":[\"Kubernetes\"]}").body());
+        int byMeaning = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        int byWords = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        int othersCandidate = idOf(newCandidate().apply(otherJob, PDF, Map.of()).body());
+
+        // What the Python indexer writes: passages with embeddings. [1,0,...] = the same meaning as
+        // every question from the fake service; [0,1,0,...] = unrelated (cosine distance 1).
+        addPassage(byMeaning, "Ran containerised services in production for three years.", 0);
+        addPassage(byWords, "Certified Kubernetes administrator.", 1);
+        addPassage(othersCandidate, "Kubernetes and containers every day.", 0); // another recruiter's job
+
+        String both = priya.get("/api/search/resumes?q=Kubernetes").body();
+        assertThat(both).contains("\"byMeaning\":true",
+                        "\"applicationId\":" + byMeaning, "\"matchedBy\":\"MEANING\"",
+                        "\"applicationId\":" + byWords, "\"matchedBy\":\"WORDS\"",
+                        "\"passage\":\"Certified Kubernetes administrator.\"")
+                .doesNotContain("\"applicationId\":" + othersCandidate + ",");
+
+        // The resume engine is down: search still works, by words only, and says so.
+        embeddingUp = false;
+        try {
+            String wordsOnly = priya.get("/api/search/resumes?q=Kubernetes").body();
+            assertThat(wordsOnly).contains("\"byMeaning\":false", "\"applicationId\":" + byWords)
+                    .doesNotContain("\"applicationId\":" + byMeaning + ",");
+            // Any important word is enough: the passage has "Kubernetes" but not "payments".
+            assertThat(priya.get("/api/search/resumes?q=Kubernetes%20payments").body())
+                    .contains("\"applicationId\":" + byWords);
+            // Only stop words (and query syntax): nothing to match, and no error.
+            HttpResponse<String> stopWords = priya.get("/api/search/resumes?q=the%20and%20%22%20%7C%20or");
+            assertThat(stopWords.statusCode()).isEqualTo(200);
+            assertThat(stopWords.body()).contains("\"results\":[]");
+        } finally {
+            embeddingUp = true;
+        }
+
+        // Filtering by someone else's job finds nothing; their recruiter finds only their own.
+        assertThat(priya.get("/api/search/resumes?q=Kubernetes&jobId=" + otherJob).body())
+                .contains("\"results\":[]");
+        assertThat(other.get("/api/search/resumes?q=Kubernetes").body())
+                .contains("\"applicationId\":" + othersCandidate)
+                .doesNotContain("\"applicationId\":" + byWords + ",");
+
+        assertThat(priya.get("/api/search/resumes?q=x").statusCode()).isEqualTo(400);
+        assertThat(newCandidate().get("/api/search/resumes?q=Kubernetes").statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void theAssistantReadsOnlyMyDataAndNeverSendsEmailAddressesToTheModel() throws Exception {
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int applicant = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        LLM_REQUESTS.clear();
+
+        // The model asks for Priya's ranked candidates, then answers.
+        LLM_REPLIES.add(toolCall("call_1", "get_ranked_candidates", "{\\\"job_id\\\":" + PRIYAS_JOB + "}"));
+        LLM_REPLIES.add(finalAnswer("The newest applicant is #" + applicant + "."));
+        HttpResponse<String> res = priya.post("/api/assistant/ask", "{\"question\":\"Who applied to my job?\"}");
+
+        assertThat(res.statusCode()).isEqualTo(200);
+        assertThat(res.body()).contains("The newest applicant is #" + applicant,
+                "\"tool\":\"get_ranked_candidates\"", "\"ok\":true", "\"model\":\"openai/gpt-oss-20b\"");
+        assertThat(LLM_REQUESTS).hasSize(2);
+        assertThat(LLM_REQUESTS.get(1)).contains("\"role\":\"tool\"", "\"tool_call_id\":\"call_1\"",
+                "\\\"application_id\\\":" + applicant); // escaped: the tool result is a JSON string inside JSON
+        // Names and scores go to the model; email addresses never do (not Priya's, not the candidates').
+        assertThat(String.join("\n", LLM_REQUESTS)).doesNotContain("@example.com", "@smartats.com");
+        assertThat(LLM_AUTH_HEADERS).allMatch("Bearer test-key"::equals);
+        assertThat(LLM_REQUESTS.get(0)).contains("\"reasoning_effort\":\"low\"", "\"temperature\":0.0");
+
+        // Another recruiter's assistant cannot read Priya's job: the tool reports "not found".
+        Session other = newRecruiter();
+        LLM_REPLIES.add(toolCall("call_2", "get_ranked_candidates", "{\\\"job_id\\\":" + PRIYAS_JOB + "}"));
+        LLM_REPLIES.add(finalAnswer("I could not find that job."));
+        assertThat(other.post("/api/assistant/ask", "{\"question\":\"Show job candidates\"}").body())
+                .contains("\"ok\":false", "\"note\":\"not found\"")
+                .doesNotContain("\"application_id\":" + applicant);
+        assertThat(LLM_REQUESTS.get(LLM_REQUESTS.size() - 1)).contains("not found")
+                .doesNotContain("\\\"application_id\\\":" + applicant);
+
+        // A malformed tool call from the model (provider says tool_use_failed) is retried once, warmer.
+        int before = LLM_REQUESTS.size();
+        LLM_REPLIES.add(new String[] {"400", "{\"error\":{\"code\":\"tool_use_failed\",\"message\":\"x\"}}"});
+        LLM_REPLIES.add(finalAnswer("Second try worked."));
+        assertThat(priya.post("/api/assistant/ask", "{\"question\":\"Anything new?\"}").body())
+                .contains("Second try worked.");
+        assertThat(LLM_REQUESTS.subList(before, LLM_REQUESTS.size())).hasSize(2);
+        assertThat(LLM_REQUESTS.get(before + 1)).contains("\"temperature\":0.4");
+
+        // The provider's rate limit becomes "busy, try again" with its Retry-After, not an error page.
+        LLM_REPLIES.add(new String[] {"429", "{\"error\":{\"message\":\"rate limited\"}}"});
+        HttpResponse<String> busy = priya.post("/api/assistant/ask", "{\"question\":\"Who applied?\"}");
+        assertThat(busy.statusCode()).isEqualTo(503);
+        assertThat(busy.headers().firstValue("Retry-After")).contains("7");
+
+        // Candidates and anonymous visitors cannot use it.
+        assertThat(newCandidate().post("/api/assistant/ask", "{\"question\":\"Who else applied?\"}")
+                .statusCode()).isEqualTo(403);
+        assertThat(send(postJson("/api/assistant/ask", "{\"question\":\"hello there\"}", null)).statusCode())
+                .isEqualTo(401);
+    }
+
+    @Test
+    void aiSuggestionsChangeNothingUntilTheRecruiterApproves() throws Exception {
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int app = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body()); // stays APPLIED (no scorer here)
+
+        // The model proposes a move. The candidate does NOT move.
+        LLM_REPLIES.add(toolCall("s1", "suggest_stage_change", "{\\\"application_id\\\":" + app
+                + ",\\\"to_stage\\\":\\\"SCREENING\\\",\\\"reason\\\":\\\"Resume lists every required skill.\\\"}"));
+        LLM_REPLIES.add(finalAnswer("I suggested moving them to screening; it awaits your approval."));
+        assertThat(priya.post("/api/assistant/ask", "{\"question\":\"Move the new applicant forward\"}").body())
+                .contains("\"tool\":\"suggest_stage_change\"", "\"ok\":true", "awaiting approval");
+        assertThat(stageOf(app)).isEqualTo("APPLIED");
+
+        String pending = priya.get("/api/suggestions").body();
+        assertThat(pending).contains("\"applicationId\":" + app, "\"status\":\"PENDING\"", "\"toStage\":\"SCREENING\"",
+                "\"reason\":\"Resume lists every required skill.\"", "\"model\":\"openai/gpt-oss-20b\"");
+        int suggestion = Integer.parseInt(find(pending, "\"id\":(\\d+),\"applicationId\":" + app));
+
+        // The AI may not propose a rejection, and a second open suggestion is refused.
+        LLM_REPLIES.add(toolCall("s2", "suggest_stage_change", "{\\\"application_id\\\":" + app
+                + ",\\\"to_stage\\\":\\\"REJECTED\\\",\\\"reason\\\":\\\"Missing too many skills.\\\"}"));
+        LLM_REPLIES.add(finalAnswer("I cannot suggest rejections."));
+        assertThat(priya.post("/api/assistant/ask", "{\"question\":\"Reject them\"}").body()).contains("\"ok\":false");
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO ai_suggestions (application_id, from_stage, to_stage, "
+                + "reason, model, requested_by, created_at) VALUES (?, 'INTERVIEW', 'OFFER', 'x', 'm', ?, now())",
+                app, priya.userId())).isInstanceOf(DataIntegrityViolationException.class); // the database refuses too
+
+        // Nobody else can see or decide it.
+        Session other = newRecruiter();
+        assertThat(other.get("/api/suggestions").body()).doesNotContain("\"applicationId\":" + app + ",");
+        assertThat(other.post("/api/suggestions/" + suggestion + "/approve", "{}").statusCode()).isEqualTo(404);
+        assertThat(newCandidate().get("/api/suggestions").statusCode()).isEqualTo(403);
+        assertThat(stageOf(app)).isEqualTo("APPLIED");
+
+        // Priya approves: now the candidate moves, and the decision is on record.
+        HttpResponse<String> approved = priya.post("/api/suggestions/" + suggestion + "/approve", "{}");
+        assertThat(approved.statusCode()).isEqualTo(200);
+        assertThat(approved.body()).contains("\"status\":\"APPROVED\"");
+        assertThat(stageOf(app)).isEqualTo("SCREENING");
+        assertThat(jdbc.queryForObject("SELECT decided_by FROM ai_suggestions WHERE id = ?", Integer.class, suggestion))
+                .isEqualTo(priya.userId());
+        assertThat(priya.post("/api/suggestions/" + suggestion + "/approve", "{}").statusCode()).isEqualTo(409);
+
+        // A suggestion that no longer fits (she rejected the candidate by hand meanwhile) moves nobody.
+        int next = jdbc.queryForObject("INSERT INTO ai_suggestions (application_id, from_stage, to_stage, reason, "
+                + "model, requested_by, created_at) VALUES (?, 'SCREENING', 'INTERVIEW', 'Strong backend resume.', 'm', ?, "
+                + "now()) RETURNING id", Integer.class, app, priya.userId());
+        assertThat(priya.patch("/api/applications/" + app + "/stage", "{\"stage\":\"REJECTED\"}").statusCode()).isEqualTo(200);
+        assertThat(priya.post("/api/suggestions/" + next + "/approve", "{}").body()).contains("\"status\":\"OUTDATED\"");
+        assertThat(stageOf(app)).isEqualTo("REJECTED");
+
+        // Declining is recorded and moves nobody.
+        int third = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        int declined = jdbc.queryForObject("INSERT INTO ai_suggestions (application_id, from_stage, to_stage, reason, "
+                + "model, requested_by, created_at) VALUES (?, 'APPLIED', 'SCREENING', 'Looks promising.', 'm', ?, now()) "
+                + "RETURNING id", Integer.class, third, priya.userId());
+        assertThat(priya.post("/api/suggestions/" + declined + "/decline", "{}").body()).contains("\"status\":\"DECLINED\"");
+        assertThat(stageOf(third)).isEqualTo("APPLIED");
+    }
+
+    private static String find(String text, String regex) {
+        Matcher m = Pattern.compile(regex).matcher(text);
+        assertThat(m.find()).as("%s in %s", regex, text).isTrue();
+        return m.group(1);
+    }
+
+    private static String[] toolCall(String id, String tool, String argumentsJson) {
+        return new String[] {"200", "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\","
+                + "\"content\":null,\"tool_calls\":[{\"id\":\"" + id + "\",\"type\":\"function\",\"function\":"
+                + "{\"name\":\"" + tool + "\",\"arguments\":\"" + argumentsJson + "\"}}]}}],"
+                + "\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":5}}"};
+    }
+
+    private static String[] finalAnswer(String text) {
+        return new String[] {"200", "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\","
+                + "\"content\":\"" + text + "\"}}],\"usage\":{\"prompt_tokens\":80,\"completion_tokens\":10}}"};
+    }
+
+    private static HttpServer startFakeLlm() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/v1/chat/completions", exchange -> {
+                LLM_REQUESTS.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                LLM_AUTH_HEADERS.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                String[] reply = LLM_REPLIES.pollFirst();
+                if (reply == null) {
+                    reply = finalAnswer("No scripted reply.");
+                }
+                byte[] body = reply[1].getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                if ("429".equals(reply[0])) {
+                    exchange.getResponseHeaders().add("Retry-After", "7");
+                }
+                exchange.sendResponseHeaders(Integer.parseInt(reply[0]), body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void addPassage(int applicationId, String text, int hotDimension) {
+        StringBuilder vector = new StringBuilder("[");
+        for (int i = 0; i < 384; i++) {
+            vector.append(i == 0 ? "" : ",").append(i == hotDimension ? "1" : "0");
+        }
+        jdbc.update("INSERT INTO resume_chunks (application_id, chunk_no, content, embedding) VALUES (?, 0, ?, ?::vector)",
+                applicationId, text, vector.append(']').toString());
+    }
+
+    private static HttpServer startFakeEmbeddingService() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/internal/embed", exchange -> {
+                exchange.getRequestBody().readAllBytes();
+                StringBuilder vector = new StringBuilder("[1");
+                for (int i = 1; i < 384; i++) {
+                    vector.append(",0");
+                }
+                byte[] body = ("{\"model\":\"fake\",\"embedding\":" + vector + "]}").getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(embeddingUp ? 200 : 503, embeddingUp ? body.length : -1);
+                if (embeddingUp) {
+                    exchange.getResponseBody().write(body);
+                }
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

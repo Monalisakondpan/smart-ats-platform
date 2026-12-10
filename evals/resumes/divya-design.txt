@@ -1,0 +1,9 @@
+Divya Menon
+divya.menon@example.com | +91 90000 44444
+Product designer, 4 years
+Experience
+- Designed the mobile banking app in Figma from research to hand-off; app store rating rose to 4.7.
+- Ran 30 user interviews and usability tests a quarter.
+- Built and maintained the design system with the frontend team.
+- Created prototypes and micro-interactions for onboarding.
+Skills: Figma, user research, prototyping, interaction design

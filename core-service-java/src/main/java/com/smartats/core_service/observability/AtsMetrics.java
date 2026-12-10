@@ -46,6 +46,19 @@ public class AtsMetrics {
         for (String stage : List.of("SCREENING", "INTERVIEW", "OFFER", "REJECTED")) {
             stageCounter(stage);
         }
+        // The same for the assistant's counters, so its first question shows up on the graphs too.
+        for (String outcome : List.of("answered", "step_limit")) {
+            assistantQuestionCounter(outcome);
+        }
+        assistantTokens();
+        for (String event : List.of("created", "approved", "declined", "outdated")) {
+            aiSuggestionCounter(event);
+        }
+        for (String tool : List.of("list_my_jobs", "get_ranked_candidates", "get_ai_analysis", "search_resumes",
+                "suggest_stage_change")) {
+            assistantToolCounter(tool, true);
+            assistantToolCounter(tool, false);
+        }
     }
 
     public void applicationSubmitted() {
@@ -69,6 +82,51 @@ public class AtsMetrics {
     /** The password-hashing bulkhead was full: the request got 503 "busy, try again". */
     public void hashingTurnedAway() {
         hashingTurnedAway.increment();
+    }
+
+    /** One resume search; byMeaning false = the embedding service was down, words only. */
+    public void resumeSearch(boolean byMeaning) {
+        Counter.builder("ats.search.requests")
+                .description("Resume searches, by mode (hybrid = meaning + words)")
+                .tag("mode", byMeaning ? "hybrid" : "words_only")
+                .register(registry)
+                .increment();
+    }
+
+    /** One assistant question: outcome (answered | step_limit) and the tokens it used. */
+    public void assistantQuestion(String outcome, int tokens) {
+        assistantQuestionCounter(outcome).increment();
+        assistantTokens().increment(tokens);
+    }
+
+    /** An AI suggestion's life: created, then approved, declined or outdated (a fixed set). */
+    public void aiSuggestion(String event) {
+        aiSuggestionCounter(event).increment();
+    }
+
+    private Counter aiSuggestionCounter(String event) {
+        return Counter.builder("ats.ai.suggestions").description("AI suggestions: created and what recruiters decided")
+                .tag("event", event).register(registry);
+    }
+
+    private Counter assistantQuestionCounter(String outcome) {
+        return Counter.builder("ats.assistant.questions").description("Questions to the AI assistant, by outcome")
+                .tag("outcome", outcome).register(registry);
+    }
+
+    private Counter assistantTokens() {
+        return Counter.builder("ats.assistant.tokens").description("Model tokens used by the AI assistant")
+                .register(registry);
+    }
+
+    /** Tool names are a fixed set of four (anything else is "unknown"), so they are safe as a label. */
+    public void assistantToolCall(String tool, boolean ok) {
+        assistantToolCounter(tool, ok).increment();
+    }
+
+    private Counter assistantToolCounter(String tool, boolean ok) {
+        return Counter.builder("ats.assistant.tool.calls").description("Tools run for the AI assistant")
+                .tag("tool", tool).tag("ok", String.valueOf(ok)).register(registry);
     }
 
     /** Stage names come from StageRules, a fixed set of five, so they are safe as a label. */

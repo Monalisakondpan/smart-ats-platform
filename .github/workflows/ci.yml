@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   java:
-    name: Java core service (Checkstyle + 44 tests)
+    name: Java core service (Checkstyle + unit and integration tests)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -62,8 +62,30 @@ jobs:
           cache: pip
           cache-dependency-path: resume-engine-python/requirements*.txt
       - run: pip install -r requirements-dev.txt
-      - run: ruff check .
+      - run: ruff check . ../evals
       - run: pytest -q
+
+  evals:
+    # The AI evals that cost nothing: search by meaning with the local embedding model, against
+    # the answer key in evals/search_cases.json. (Resume analysis replays recorded model answers
+    # inside the Python tests above; live runs need an API key and are done by hand.)
+    name: AI evals (search, local model)
+    runs-on: ubuntu-latest
+    env:
+      EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.embedding-cache
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: resume-engine-python/requirements*.txt
+      - uses: actions/cache@v4
+        with:
+          path: .embedding-cache
+          key: embedding-bge-small-en-v1.5
+      - run: pip install -r resume-engine-python/requirements.txt
+      - run: python evals/run_evals.py search --min-hit1 0.7 --min-hit3 0.9
 
   react:
     name: React candidate portal (lint + build)

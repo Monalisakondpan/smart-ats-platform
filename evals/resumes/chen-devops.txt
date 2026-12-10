@@ -1,0 +1,9 @@
+Chen Wei
+chen.wei@example.com | +91 90000 33333
+Site reliability engineer, 7 years
+Experience
+- Ran 120 microservices on Kubernetes (EKS); wrote Helm charts and Terraform modules.
+- Built the CI/CD pipelines in GitHub Actions with canary releases.
+- Set up Prometheus, Grafana and alerting; led the on-call rotation and wrote postmortems.
+- Packaged legacy Java services in Docker and moved them off virtual machines.
+Skills: Kubernetes, Terraform, AWS, Docker, Prometheus, Linux, Go

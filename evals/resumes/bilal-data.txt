@@ -1,0 +1,9 @@
+Bilal Qureshi
+bilal.q@example.com | +91 90000 22222
+Data engineer, 6 years
+Experience
+- Designed batch pipelines in Python and Apache Airflow that load 2 TB a day into Snowflake.
+- Moved streaming events from Kafka into the data lake with Spark Structured Streaming.
+- Tuned PostgreSQL queries and indexes for the finance reports; slowest report went from 40 s to 3 s.
+- Wrote data quality checks with Great Expectations.
+Skills: Python, SQL, Airflow, Spark, Kafka, PostgreSQL

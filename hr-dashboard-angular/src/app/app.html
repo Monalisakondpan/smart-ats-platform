@@ -20,6 +20,10 @@
   } @else if (user() === null) {
     <app-login (loggedIn)="onLoggedIn($event)" />
   } @else {
+  <app-suggestions #suggestions (decided)="showCandidatePage(candidatePage().page)" />
+  <app-assistant (suggested)="suggestions.reload()" />
+  <app-resume-search [jobId]="selectedJobId()" />
+
   <div class="grid">
     <!-- Left Column: Post Job & Select Job -->
     <aside class="panel">
@@ -124,6 +128,8 @@
               <button (click)="moveStage(app.id, 'REJECTED')" class="btn-reject">Reject</button>
             }
           </div>
+
+          <app-ai-analysis [applicationId]="app.id" />
         </div>
       }
 
