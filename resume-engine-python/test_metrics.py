@@ -39,7 +39,6 @@ def test_a_temporary_failure_counts_as_retried(monkeypatch):
     def flaky(payload):
         raise ConnectionError("database is down")
 
-    monkeypatch.setattr(main.time, "sleep", lambda seconds: None)
     before = count("retried")
     deliver({}, monkeypatch, process=flaky)
     assert count("retried") == before + 1

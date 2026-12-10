@@ -122,7 +122,7 @@ docker compose logs --since 20m resume-engine
 
 - Its readiness says `"queue":"DOWN"`: it lost its RabbitMQ connection. It retries every 3 seconds by itself. Check that RabbitMQ is up.
 - `"database":"DOWN"`: it cannot save scores. Check Postgres.
-- In the RabbitMQ admin page, under Queues, look at `resume.parse.queue`. **Consumers = 0** means nothing is listening.
+- In the RabbitMQ admin page, under Queues, look at `resume.parse.queue`. **Consumers = 0** means nothing is listening. Normally it shows one consumer per worker (`SCORING_WORKERS`, default 2); readiness also reports `"workers": "2/2"`.
 
 **Fix:** `docker compose restart resume-engine`. Waiting resumes are then scored in order, and
 nothing is lost: messages are only removed after they are processed.
@@ -135,24 +135,48 @@ than uploads (compare with [ScoringStalled](#scoringstalled), where nothing move
 **Check:** Grafana, panels "Resumes processed" and "Scoring time (p95)". Is each resume slower
 than usual (very large PDFs), or are there simply more uploads?
 
-**Fix:** it usually drains by itself once the burst is over. If it keeps growing, the worker
-needs more capacity. Running more workers is planned for Phase 4.
+**Fix:** it usually drains by itself once the burst is over. If it keeps growing, add workers:
+set `SCORING_WORKERS=4` in `.env`, then `docker compose up -d resume-engine`. They are threads in one
+process, so they help most when time goes to waiting (database, disk); for CPU-heavy PDF parsing,
+check the effect on "Scoring time (p95)" before adding more.
 
 ## ResumesParkedAsFailed
 
-**Means:** at least one resume could never be scored and was moved to `resume.parse.failed`.
-Either it was permanently broken (not a real PDF, file missing, job deleted), or it failed 5
-times in a row. Its application shows parse status `FAILED`, so the recruiter knows to open the
-resume by hand.
+**Means:** at least one resume was moved to `resume.parse.failed` (parked). One of:
 
-**Check:** in the RabbitMQ admin page, open Queues, then `resume.parse.failed`, then **Get messages**,
-and set **Ack mode** to *Nack message requeue true*, so the messages are only viewed, not removed.
-The `error` header says why each one failed, and `x-request-id` lets you find its logs.
+- **Permanently broken:** not a real PDF, file missing, job deleted. Parked at once.
+- **Failed 5 times** with a temporary error (for example the database was down). Each retry
+  waits 10 seconds in `resume.parse.retry`, so this takes about a minute of continuous failure.
+- **Poison message:** it was in progress twice when a worker died or lost its connection. It is
+  parked instead of tried a third time, so one bad file cannot crash the worker forever. If the
+  worker could not even do that, RabbitMQ parks it itself after 3 unconfirmed deliveries
+  (reason `delivery_limit`).
+
+Its application shows parse status `FAILED`, so the recruiter knows to open the resume by hand.
+
+**Check:** list them with the reason for each. This changes nothing:
+
+```sh
+docker compose exec resume-engine python replay_failed.py
+```
+
+Each line has the application number and why it was parked. Find its logs with the
+`x-request-id` (see [Follow one user's problem](#follow-one-users-problem-with-a-request-id)).
 
 **Fix**
 
 - Broken files: nothing to fix in the system. The recruiter reviews the resume by hand.
-- Many failures with the same temporary cause (for example, the database was down for a long time): fix the cause, then ask the candidates to re-upload. A one-click "retry failed resumes" tool is planned for Phase 4.
+- A temporary cause (database outage, a bug that is now fixed): fix it first, then send them back:
+
+  ```sh
+  docker compose exec resume-engine python replay_failed.py --replay            # all of them
+  docker compose exec resume-engine python replay_failed.py --replay --limit 5  # oldest 5 first
+  ```
+
+  Each one is marked PENDING again ("Scoring..." on the dashboard) and starts with a clean retry
+  count. If the cause is still there, the worker parks it again; nothing is lost either way.
+- Poison messages: do not replay them until the bug that crashed the worker is fixed, or they
+  will crash it again (twice, then they are parked again).
 
 ## ResumesNotQueued
 
@@ -162,8 +186,9 @@ The `error` header says why each one failed, and `x-request-id` lets you find it
 **Check:** is RabbitMQ up? Run `docker compose ps rabbitmq`, then `docker compose logs --since 15m core-service | grep "Could not queue"`.
 
 **Fix:** bring RabbitMQ back (see [ServiceDown](#servicedown)). New uploads then work again.
-Applications already marked `FAILED` need the candidate to re-upload; this is the same Phase 4
-retry tool as above.
+Applications already marked `FAILED` this way need the candidate to re-upload.
+`replay_failed.py` cannot help here: these messages never reached RabbitMQ, so they are not in
+`resume.parse.failed`. (Known gap: a tool that re-queues them from the database would fix it.)
 
 ## PossiblePasswordGuessing
 
@@ -242,3 +267,19 @@ restarting `core-service` releases its connections.
   Do not test a password from inside the Postgres container: connections from 127.0.0.1 there are trusted without one. Test from another container instead (`docker run --rm --network smart-ats-platform_ats-network -e PGPASSWORD=... postgres:17-alpine psql -h postgres -U ats_admin -d smart_ats_db -c "select 1"`).
 - **Changing the RabbitMQ password:** update `RABBITMQ_PASSWORD` in `.env`, then run `docker exec ats-rabbitmq rabbitmqctl change_password ats_admin '<new password>'` and `docker compose up -d`.
 - **Alerts are shown, not sent.** They appear at http://localhost:9090/alerts and as "Alerts firing" on the dashboard. Sending them by email or webhook is planned for Phase 6.
+
+### Upgrading the scoring queue to a quorum queue (Phase 4, once)
+
+`resume.parse.queue` used to be a classic queue. RabbitMQ cannot change a queue's type in place,
+and both services refuse to start consuming while the old one exists (`PRECONDITION_FAILED -
+inequivalent arg 'x-queue-type'`). On an existing installation, once:
+
+```sh
+docker compose stop core-service resume-engine
+docker compose exec rabbitmq rabbitmqctl list_queues name messages   # resume.parse.queue must show 0
+docker compose exec rabbitmq rabbitmqctl delete_queue resume.parse.queue --if-empty
+docker compose up -d --build core-service resume-engine              # they create the new queues
+```
+
+`--if-empty` refuses to delete a queue that still holds resumes. If it does, start the old
+versions again, let the worker empty the queue, and repeat. A fresh installation needs none of this.

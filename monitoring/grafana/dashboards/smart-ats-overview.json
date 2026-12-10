@@ -285,7 +285,7 @@
       "type": "stat",
       "id": 5,
       "title": "Resumes waiting",
-      "description": "Uploaded resumes still waiting for the Python scorer. Should be close to 0; a growing number means scoring is down or too slow.",
+      "description": "Uploaded resumes still waiting for the Python scorer, including ones waiting 10 s to retry. Should be close to 0; a growing number means scoring is down or too slow.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -341,7 +341,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rabbitmq_queue_messages_ready{queue=\"resume.parse.queue\"}) or vector(0)",
+          "expr": "sum(rabbitmq_queue_messages_ready{queue=~\"resume.parse.queue|resume.parse.retry\"}) or vector(0)",
           "instant": true
         }
       ]
@@ -350,7 +350,7 @@
       "type": "stat",
       "id": 6,
       "title": "Failed resumes parked",
-      "description": "Resumes that could never be scored (broken file, missing job) or failed 5 times. They wait in resume.parse.failed for a person to look at them.",
+      "description": "Resumes that could never be scored (broken file, missing job), failed 5 times, or were in progress when a worker stopped twice. They wait in resume.parse.failed; replay_failed.py sends them back once the cause is fixed.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -825,7 +825,7 @@
       "type": "timeseries",
       "id": 17,
       "title": "Resumes processed, by outcome",
-      "description": "done = scored. no_text = scanned PDF, needs a person. retried = temporary problem, tried again. failed = parked in resume.parse.failed.",
+      "description": "done = scored. no_text = scanned PDF, needs a person. retried = temporary problem, sent to resume.parse.retry and tried again 10 s later. failed = parked in resume.parse.failed.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

@@ -99,6 +99,8 @@ services:
       MQ_HOST: rabbitmq
       MQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
       LOG_FORMAT: json # one JSON object per log line, same field names as Java
+      # Worker threads reading the scoring queue, each with its own RabbitMQ connection.
+      SCORING_WORKERS: ${SCORING_WORKERS:-2}
     # NO "ports:" on purpose. Only other containers can reach it; the browser never needs it.
     # This keeps its unauthenticated /api/rankings endpoint off the outside network.
     volumes:

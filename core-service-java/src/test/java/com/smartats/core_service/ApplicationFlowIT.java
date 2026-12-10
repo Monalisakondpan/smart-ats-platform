@@ -335,6 +335,22 @@ class ApplicationFlowIT {
     }
 
     @Test
+    void theScoringQueueHasExactlyTheSettingsThePythonWorkerDeclares() {
+        // The same arguments as QUEUE_ARGUMENTS in resume-engine-python/main.py. Declaring an existing
+        // queue with different settings is refused by RabbitMQ (PRECONDITION_FAILED), and then the
+        // worker could never connect. Re-declaring with equal settings is a harmless no-op.
+        Map<String, Object> pythonArguments = Map.of(
+                "x-queue-type", "quorum",
+                "x-delivery-limit", RabbitMQConfig.DELIVERY_LIMIT,
+                "x-dead-letter-exchange", "",
+                "x-dead-letter-routing-key", RabbitMQConfig.FAILED_QUEUE);
+        rabbit.execute(channel -> {
+            channel.queueDeclare(RabbitMQConfig.FAILED_QUEUE, true, false, false, null);
+            return channel.queueDeclare(RabbitMQConfig.RESUME_QUEUE, true, false, false, pythonArguments);
+        });
+    }
+
+    @Test
     void aFileThatIsNotAPdfIsRefusedAndNothingIsStored() throws Exception {
         Session candidate = newCandidate();
         long filesBefore = countUploads();
