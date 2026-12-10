@@ -1,0 +1,9 @@
+# Load every dashboard JSON file from monitoring/grafana/dashboards (in git, reviewed like code).
+apiVersion: 1
+providers:
+  - name: smart-ats
+    folder: Smart ATS
+    type: file
+    allowUiUpdates: false # change the JSON file in git, not the UI, so changes are never lost
+    options:
+      path: /var/lib/grafana/dashboards

@@ -7,12 +7,15 @@ import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.model.User;
+import com.smartats.core_service.observability.AtsMetrics;
+import com.smartats.core_service.observability.RequestIdFilter;
 import com.smartats.core_service.repository.ApplicationRepository;
 import com.smartats.core_service.repository.JobRepository;
 import com.smartats.core_service.repository.UserRepository;
 import com.smartats.core_service.security.AuthUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,6 +45,7 @@ public class ApplicationService {
     private final JobRepository jobRepository;
     private final UserRepository userRepository;
     private final RabbitTemplate rabbitTemplate;
+    private final AtsMetrics metrics;
 
     // Shared folder so both Java and Python can read uploaded PDFs
     private final Path uploadDir;
@@ -50,11 +54,13 @@ public class ApplicationService {
                               JobRepository jobRepository,
                               UserRepository userRepository,
                               RabbitTemplate rabbitTemplate,
+                              AtsMetrics metrics,
                               @Value("${app.upload-dir}") String uploadDirPath) throws IOException {
         this.applicationRepository = applicationRepository;
         this.jobRepository = jobRepository;
         this.userRepository = userRepository;
         this.rabbitTemplate = rabbitTemplate;
+        this.metrics = metrics;
         this.uploadDir = Paths.get(uploadDirPath).toAbsolutePath().normalize();
         Files.createDirectories(this.uploadDir);
     }
@@ -107,6 +113,7 @@ public class ApplicationService {
             Files.deleteIfExists(targetPath);
             throw e;
         }
+        metrics.applicationSubmitted();
 
         // 3. Ask Python to score it. If the queue is down, mark FAILED so it is visible, not stuck.
         try {
@@ -115,9 +122,18 @@ public class ApplicationService {
                     "jobId", saved.getJobId(),
                     "resumeFileName", storedName
             );
-            rabbitTemplate.convertAndSend(RabbitMQConfig.RESUME_QUEUE, message);
+            // The request ID travels WITH the message, so Python logs the same ID as Java.
+            String requestId = MDC.get(RequestIdFilter.MDC_KEY);
+            rabbitTemplate.convertAndSend(RabbitMQConfig.RESUME_QUEUE, message, amqp -> {
+                if (requestId != null) {
+                    amqp.getMessageProperties().setHeader(RabbitMQConfig.REQUEST_ID_HEADER, requestId);
+                }
+                return amqp;
+            });
+            log.info("Application {} for job {} queued for scoring", saved.getId(), saved.getJobId());
         } catch (AmqpException e) {
             log.error("Could not queue application {} for scoring", saved.getId(), e);
+            metrics.queueFailure();
             saved.setParseStatus("FAILED");
             saved = applicationRepository.save(saved);
         }
@@ -132,8 +148,10 @@ public class ApplicationService {
                 .orElseThrow(() -> ApiException.notFound("Application not found."));
 
         String target = StageRules.requireValidTransition(app.getStage(), nextStage);
+        log.info("Application {} moved {} -> {}", app.getId(), app.getStage(), target);
         app.setStage(target);
         Application saved = applicationRepository.save(app);
+        metrics.stageChanged(target);
 
         User candidate = userRepository.findById(saved.getCandidateId()).orElse(null);
         return toResponse(saved, candidate);

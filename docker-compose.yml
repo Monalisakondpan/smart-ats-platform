@@ -61,10 +61,17 @@ services:
       # Optional: put JWT_SECRET=... (32+ characters) in a .env file next to this one,
       # so logins survive a restart. Empty = a random key on every start.
       JWT_SECRET: ${JWT_SECRET:-}
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash # one JSON object per log line
     ports:
       - "8080:8080" # the browser calls the API here
     volumes:
       - resume_uploads:/app/uploads # Java WRITES resumes
+    healthcheck: # "ready" = it can reach the database AND the queue (Actuator, internal port 8081)
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s # Java needs a little time to start; failures here do not count
     depends_on: # wait until the database and queue are really ready
       postgres:
         condition: service_healthy
@@ -82,14 +89,78 @@ services:
       DB_HOST: postgres
       DB_PORT: "5432"
       MQ_HOST: rabbitmq
+      LOG_FORMAT: json # one JSON object per log line, same field names as Java
     # NO "ports:" on purpose. Only other containers can reach it; the browser never needs it.
     # This keeps its unauthenticated /api/rankings endpoint off the outside network.
     volumes:
       - resume_uploads:/app/uploads:ro # Python only READS resumes (read-only = least privilege)
+    healthcheck: # "ready" = database answers AND the queue consumer is connected
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ats-network
+
+  # ---------------------------------------------------------------- monitoring
+  prometheus:
+    image: prom/prometheus:v3.7.3 # pinned: "latest" could change under you
+    container_name: ats-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d # keep a week of history
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090" # this computer only: Prometheus has no login of its own
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      core-service:
+        condition: service_healthy
+      resume-engine:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ats-network
+
+  grafana:
+    image: grafana/grafana:12.3.0 # pinned
+    container_name: ats-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # No default password: compose refuses to start until GRAFANA_ADMIN_PASSWORD is set in .env (see .env.example)
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false" # do not phone home
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/smart-ats-overview.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro # data source + dashboard loader
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro # the dashboards, from git
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000" # this computer only
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      prometheus:
         condition: service_healthy
     restart: unless-stopped
     networks:
@@ -102,6 +173,11 @@ services:
     container_name: ats-candidate-portal
     ports:
       - "5173:8080" # same address as the dev server, so CORS settings stay the same
+    healthcheck: # nginx answers
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
     networks:
       - ats-network
@@ -112,12 +188,19 @@ services:
     container_name: ats-hr-dashboard
     ports:
       - "4200:8080"
+    healthcheck: # nginx answers
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
     networks:
       - ats-network
 
 volumes:
   postgres_data:
+  prometheus_data:
+  grafana_data:
   resume_uploads: # shared by Java (writes) and Python (reads)
 
 networks:

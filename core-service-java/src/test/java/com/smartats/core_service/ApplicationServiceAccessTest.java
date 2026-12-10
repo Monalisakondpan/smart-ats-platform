@@ -6,6 +6,7 @@ import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.model.User;
+import com.smartats.core_service.observability.AtsMetrics;
 import com.smartats.core_service.repository.ApplicationRepository;
 import com.smartats.core_service.repository.JobRepository;
 import com.smartats.core_service.repository.UserRepository;
@@ -17,6 +18,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.springframework.amqp.AmqpConnectException;
+import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
@@ -32,6 +36,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -61,6 +66,7 @@ class ApplicationServiceAccessTest {
     JobRepository jobs;
     UserRepository users;
     RabbitTemplate rabbit;
+    SimpleMeterRegistry registry; // in-memory metrics, so tests can read the counters
     ApplicationService service;
 
     @BeforeEach
@@ -69,7 +75,8 @@ class ApplicationServiceAccessTest {
         jobs = mock(JobRepository.class);
         users = mock(UserRepository.class);
         rabbit = mock(RabbitTemplate.class);
-        service = new ApplicationService(applications, jobs, users, rabbit, uploads.toString());
+        registry = new SimpleMeterRegistry();
+        service = new ApplicationService(applications, jobs, users, rabbit, new AtsMetrics(registry), uploads.toString());
 
         Job job = new Job();
         job.setId(10);
@@ -174,7 +181,21 @@ class ApplicationServiceAccessTest {
             ArgumentCaptor<Application> saved = ArgumentCaptor.forClass(Application.class);
             verify(applications).save(saved.capture());
             assertEquals(NEHA.id(), saved.getValue().getCandidateId());
-            verify(rabbit).convertAndSend(anyString(), any(Object.class)); // sent for scoring
+            verify(rabbit).convertAndSend(anyString(), any(Object.class), any(MessagePostProcessor.class)); // sent for scoring
+            assertEquals(1.0, registry.get("ats.applications.submitted").counter().count());
+            assertEquals(0.0, registry.get("ats.applications.queue.failures").counter().count());
+        }
+
+        @Test
+        void whenTheQueueIsDownTheApplicationIsKeptMarkedFailedAndCounted() throws Exception {
+            when(users.findById(NEHA.id())).thenReturn(Optional.of(candidateUser()));
+            doThrow(new AmqpConnectException(new java.net.ConnectException("queue down")))
+                    .when(rabbit).convertAndSend(anyString(), any(Object.class), any(MessagePostProcessor.class));
+
+            ApplicationResponse response = service.submitApplication(10, NEHA, pdf);
+
+            assertEquals("FAILED", response.parseStatus()); // visible to the recruiter, not silently stuck
+            assertEquals(1.0, registry.get("ats.applications.queue.failures").counter().count());
         }
 
         @Test
@@ -239,12 +260,14 @@ class ApplicationServiceAccessTest {
         void theOwnerCanMoveAStage() {
             ApplicationResponse moved = service.updateStage(100, "INTERVIEW", PRIYA);
             assertEquals("INTERVIEW", moved.stage());
+            assertEquals(1.0, registry.get("ats.stage.changes").tag("to", "INTERVIEW").counter().count());
         }
 
         @Test
         void anotherRecruiterCannotMoveAStageAndNothingIsSaved() {
             assertNotFound(() -> service.updateStage(100, "REJECTED", ARJUN));
             verify(applications, never()).save(any());
+            assertEquals(0.0, registry.get("ats.stage.changes").tag("to", "REJECTED").counter().count()); // not counted
         }
 
         @Test

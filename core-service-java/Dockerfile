@@ -33,5 +33,6 @@ RUN mkdir -p /app/uploads && chown app:app /app/uploads
 ENV UPLOAD_DIR=/app/uploads
 
 USER app
-EXPOSE 8080
+EXPOSE 8080 8081
+# 8080 = API (published), 8081 = health checks (internal only, not published in docker-compose)
 ENTRYPOINT ["java", "-jar", "app.jar"]

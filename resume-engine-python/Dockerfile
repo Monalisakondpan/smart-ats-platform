@@ -30,4 +30,5 @@ ENV UPLOADS_DIR=/app/uploads
 USER app
 EXPOSE 8000
 # 0.0.0.0 = accept connections from outside the container (127.0.0.1 would only allow itself).
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --no-access-log: the health check calls every 10s; one line each would bury the real events.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

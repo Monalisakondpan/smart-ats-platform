@@ -75,6 +75,10 @@ public class SecurityConfig {
                         // anyone
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register", "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/jobs").permitAll()
+                        // health checks and metrics: served only on the internal management port (8081),
+                        // which docker-compose never publishes. Only Docker and Prometheus reach it.
+                        .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**",
+                                "/actuator/prometheus").permitAll()
                         // recruiters only (the service also checks they OWN the job)
                         .requestMatchers(HttpMethod.GET, "/api/jobs/mine").hasRole("RECRUITER")
                         .requestMatchers(HttpMethod.POST, "/api/jobs").hasRole("RECRUITER")

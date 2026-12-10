@@ -1,20 +1,82 @@
+import contextvars
 import json
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import asynccontextmanager, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pika
 import psycopg2
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import Counter, Histogram, make_asgi_app
 from pypdf import PdfReader
 
 from dsa_matcher import CandidateRanking, calculate_match_score
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+# ---------------------------------------------------------------- logging
+# The request ID of the upload that is being processed. Java puts it on the RabbitMQ message;
+# every log line written while handling that message carries it, so one search finds the
+# whole story of one resume across both services. A ContextVar is like a global, but each
+# thread (and each asyncio task) sees its own value.
+request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
+REQUEST_ID_HEADER = "x-request-id"
+# Same rule as Java: anything else could forge fake fields in JSON logs ("log injection").
+SAFE_REQUEST_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
+
+
+class RequestIdFilter(logging.Filter):
+    """Adds the current request ID to every log record."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = request_id_var.get() or "-"
+        return True
+
+
+class JsonFormatter(logging.Formatter):
+    """One JSON object per line, with the same field names as the Java service's logs."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        entry = {
+            "@timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
+            "level": record.levelname,
+            "logger_name": record.name,
+            "message": record.getMessage(),
+            "service": "resume-engine",
+        }
+        request_id = getattr(record, "request_id", "-")
+        if request_id != "-":
+            entry["requestId"] = request_id
+        if record.exc_info:
+            entry["stack_trace"] = self.formatException(record.exc_info)
+        return json.dumps(entry, ensure_ascii=False)
+
+
+def configure_logging(log_format: str) -> None:
+    """LOG_FORMAT=json in Docker (machines read it); readable text when you run it yourself."""
+    handler = logging.StreamHandler()
+    handler.addFilter(RequestIdFilter())
+    if log_format == "json":
+        handler.setFormatter(JsonFormatter())
+    else:
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [%(request_id)s] %(message)s"))
+    root = logging.getLogger()
+    root.handlers = [handler]
+    root.setLevel(logging.INFO)
+    # uvicorn sets up its own text handlers before importing this file; send its lines through ours.
+    # (uvicorn.access is left alone: "--no-access-log" switches it off, and must stay off.)
+    for name in ("uvicorn", "uvicorn.error"):
+        logging.getLogger(name).handlers = []
+        logging.getLogger(name).propagate = True
+    # The RabbitMQ library logs every connection step at INFO; only its warnings are worth reading.
+    logging.getLogger("pika").setLevel(logging.WARNING)
+
+
+configure_logging(os.getenv("LOG_FORMAT", "text").lower())
 log = logging.getLogger("resume-engine")
 
 # ---------------------------------------------------------------- config
@@ -46,6 +108,28 @@ MAX_RETRIES = 5
 job_rankings: dict[int, CandidateRanking] = {}
 rankings_lock = threading.Lock()
 
+# Set while the worker is connected to RabbitMQ and consuming; read by /health/ready.
+consumer_connected = threading.Event()
+
+
+# ---------------------------------------------------------------- metrics
+# Read by Prometheus from /metrics/ (port 8000, only reachable inside Docker).
+# Labels are a small fixed set; never an application id (every value = a new time series).
+RESUMES_PROCESSED = Counter(
+    "ats_resumes_processed",  # published as ats_resumes_processed_total
+    "Resume messages handled, by outcome",
+    ["outcome"],  # done | no_text (scanned PDF) | failed | retried
+)
+PROCESSING_SECONDS = Histogram(
+    "ats_resume_processing_seconds",
+    "Time to read, score and save one resume",
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
+)
+# Create every outcome at 0 now. A counter that first appears already at 1 has no earlier value
+# to compare with, so Prometheus' increase() would miss that first resume.
+for _outcome in ("done", "no_text", "failed", "retried"):
+    RESUMES_PROCESSED.labels(outcome=_outcome)
+
 
 class PermanentError(Exception):
     """Retrying will never help (bad file, missing job, bad message)."""
@@ -75,7 +159,7 @@ def extract_text_from_pdf(pdf_path: Path) -> str:
         raise PermanentError(f"Cannot read PDF: {exc}") from exc
 
 
-def process_resume_event(payload: dict) -> None:
+def process_resume_event(payload: dict) -> str:
     try:
         application_id = int(payload["applicationId"])
         job_id = int(payload["jobId"])
@@ -129,6 +213,7 @@ def process_resume_event(payload: dict) -> None:
         job_rankings.setdefault(job_id, CandidateRanking()).push(score, application_id, resume_file)
 
     log.info("Application #%s scored %s%% (%s) | matched: %s", application_id, score, parse_status, matched_skills)
+    return parse_status
 
 
 def mark_failed(body: bytes) -> None:
@@ -174,19 +259,36 @@ def _publish(channel, queue: str, body: bytes, headers: dict) -> None:
     )
 
 
+def request_id_from(headers: dict) -> str | None:
+    value = headers.get(REQUEST_ID_HEADER)
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    return value if isinstance(value, str) and SAFE_REQUEST_ID.fullmatch(value) else None
+
+
 def handle_message(channel, method, properties, body) -> None:
     headers = dict(properties.headers or {})
+    token = request_id_var.set(request_id_from(headers))
+    try:
+        _handle_message(channel, method, headers, body)
+    finally:
+        request_id_var.reset(token)  # the next message must not inherit this ID
+
+
+def _handle_message(channel, method, headers: dict, body: bytes) -> None:
     retries = int(headers.get("retries", 0))
 
     try:
         payload = json.loads(body.decode("utf-8"))
-        process_resume_event(payload)
+        with PROCESSING_SECONDS.time():  # recorded even when it fails
+            parse_status = process_resume_event(payload)
 
     except (PermanentError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         # Can never succeed. Park it so a human can look, then drop from main queue.
         log.error("Permanent failure, moving to %s: %s", FAILED_QUEUE, exc)
         mark_failed(body)
         _publish(channel, FAILED_QUEUE, body, {**headers, "error": str(exc)[:500]})
+        RESUMES_PROCESSED.labels(outcome="failed").inc()
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
     except Exception as exc:  # likely temporary (DB down, etc.)
@@ -194,14 +296,17 @@ def handle_message(channel, method, properties, body) -> None:
             log.error("Giving up after %s retries, moving to %s: %s", retries, FAILED_QUEUE, exc)
             mark_failed(body)
             _publish(channel, FAILED_QUEUE, body, {**headers, "error": str(exc)[:500]})
+            RESUMES_PROCESSED.labels(outcome="failed").inc()
         else:
             delay = min(2 ** retries, 15)  # stay under the broker heartbeat
             log.warning("Temporary failure (retry %s/%s in %ss): %s", retries + 1, MAX_RETRIES, delay, exc)
             time.sleep(delay)
             _publish(channel, RESUME_QUEUE, body, {**headers, "retries": retries + 1})
+            RESUMES_PROCESSED.labels(outcome="retried").inc()
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
     else:
+        RESUMES_PROCESSED.labels(outcome=parse_status.lower()).inc()  # done | no_text
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
 
@@ -218,8 +323,10 @@ def start_rabbitmq_consumer() -> None:
             channel.basic_qos(prefetch_count=1)
             channel.basic_consume(queue=RESUME_QUEUE, on_message_callback=handle_message)
             log.info("Connected to RabbitMQ, waiting for resumes...")
+            consumer_connected.set()
             channel.start_consuming()
         except Exception as exc:
+            consumer_connected.clear()
             log.warning("RabbitMQ connection lost, retry in 3s: %s", exc)
             time.sleep(3)
 
@@ -242,9 +349,33 @@ app.add_middleware(
 )
 
 
-@app.get("/api/health")
-def health_check():
-    return {"status": "UP", "service": "resume-engine-python"}
+# Prometheus format. Mounted as a sub-app, so the address is /metrics/ (with the slash).
+app.mount("/metrics", make_asgi_app())
+
+
+# ---------------------------------------------------------------- health
+@app.get("/health/live")
+def liveness():
+    """The process is running. Deliberately checks nothing else: restarting this
+    service never fixes a database outage, it only adds restarts on top of it."""
+    return {"status": "UP"}
+
+
+@app.get("/health/ready")
+def readiness(response: Response):
+    """Can it do its job right now? Needs the database AND the queue consumer."""
+    checks = {"database": "DOWN", "queue": "UP" if consumer_connected.is_set() else "DOWN"}
+    try:
+        with db_cursor() as cur:
+            cur.execute("SELECT 1")
+            checks["database"] = "UP"
+    except Exception as exc:
+        log.warning("Readiness: database check failed: %s", exc)
+
+    ready = all(state == "UP" for state in checks.values())
+    if not ready:
+        response.status_code = 503  # "not ready": Docker and monitoring treat it as unhealthy
+    return {"status": "UP" if ready else "DOWN", "checks": checks}
 
 
 @app.get("/api/rankings/{job_id}")

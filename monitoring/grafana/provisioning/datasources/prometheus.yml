@@ -1,0 +1,10 @@
+# Grafana reads this at startup: it connects to Prometheus without anyone clicking through settings.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus # fixed id: the dashboard JSON refers to it
+    type: prometheus
+    access: proxy # Grafana's server calls Prometheus; the browser never needs to reach it
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false

@@ -10,6 +10,8 @@ import org.springframework.context.annotation.Configuration;
 public class RabbitMQConfig {
 
     public static final String RESUME_QUEUE = "resume.parse.queue";
+    /** Message header carrying the HTTP request ID to the Python worker (for its logs). */
+    public static final String REQUEST_ID_HEADER = "x-request-id";
 
     // Creates a durable queue in RabbitMQ (survives broker restarts)
     @Bean
