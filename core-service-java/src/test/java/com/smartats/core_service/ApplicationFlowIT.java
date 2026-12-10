@@ -317,6 +317,40 @@ class ApplicationFlowIT {
     }
 
     @Test
+    void onlyTheOwningRecruiterSeesTheAiAnalysisAndItIsReadFromTheRealTable() throws Exception {
+        Session candidate = newCandidate();
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int appId = idOf(candidate.apply(PRIYAS_JOB, PDF, Map.of()).body());
+
+        // Before the AI worker has a row: nothing to show yet.
+        assertThat(priya.get("/api/applications/" + appId + "/ai-analysis").body())
+                .contains("\"status\":\"NOT_AVAILABLE\"");
+
+        // What the Python AI worker writes (it does not run in this test), straight into the table.
+        jdbc.update("""
+                INSERT INTO ai_analyses (application_id, status, model, prompt_version, summary, skills, unverified_count)
+                VALUES (?, 'DONE', 'test-model', 'v1', 'Java backend developer.', ?::jsonb, 1)
+                """, appId, """
+                [{"skill":"Java","verdict":"FOUND","evidence":"Built APIs in Java 21."},
+                 {"skill":"Docker","verdict":"UNVERIFIED","evidence":"should never be shown"},
+                 {"skill":"Kafka","verdict":"MADE_UP","evidence":"x"}]""");
+
+        HttpResponse<String> analysis = priya.get("/api/applications/" + appId + "/ai-analysis");
+        assertThat(analysis.statusCode()).isEqualTo(200);
+        assertThat(analysis.body()).contains("\"status\":\"DONE\"", "\"model\":\"test-model\"",
+                "\"summary\":\"Java backend developer.\"",
+                "{\"skill\":\"Java\",\"verdict\":\"FOUND\",\"evidence\":\"Built APIs in Java 21.\"}",
+                "{\"skill\":\"Docker\",\"verdict\":\"UNVERIFIED\",\"evidence\":null}",
+                "{\"skill\":\"Kafka\",\"verdict\":\"UNVERIFIED\",\"evidence\":null}")
+                .doesNotContain("should never be shown");
+
+        // Another recruiter: same 404 as for an application that does not exist. A candidate: 403.
+        assertThat(newRecruiter().get("/api/applications/" + appId + "/ai-analysis").statusCode()).isEqualTo(404);
+        assertThat(priya.get("/api/applications/999999/ai-analysis").statusCode()).isEqualTo(404);
+        assertThat(candidate.get("/api/applications/" + appId + "/ai-analysis").statusCode()).isEqualTo(403);
+    }
+
+    @Test
     void listsComeBackOnePageAtATimeNewestFirst() throws Exception {
         Session recruiter = newRecruiter(); // a fresh recruiter, so the totals are exactly ours
         int[] ids = new int[3];

@@ -1,9 +1,11 @@
 package com.smartats.core_service.controller;
 
+import com.smartats.core_service.dto.AiAnalysisResponse;
 import com.smartats.core_service.dto.ApplicationResponse;
 import com.smartats.core_service.dto.MyApplicationResponse;
 import com.smartats.core_service.dto.PageResponse;
 import com.smartats.core_service.security.AuthUser;
+import com.smartats.core_service.service.AiAnalysisService;
 import com.smartats.core_service.service.ApplicationService;
 import com.smartats.core_service.service.Paging;
 import org.springframework.core.io.FileSystemResource;
@@ -32,9 +34,11 @@ import java.util.Map;
 public class ApplicationController {
 
     private final ApplicationService applicationService;
+    private final AiAnalysisService aiAnalysisService;
 
-    public ApplicationController(ApplicationService applicationService) {
+    public ApplicationController(ApplicationService applicationService, AiAnalysisService aiAnalysisService) {
         this.applicationService = applicationService;
+        this.aiAnalysisService = aiAnalysisService;
     }
 
     @PostMapping
@@ -62,6 +66,13 @@ public class ApplicationController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = Paging.DEFAULT_SIZE) int size) {
         return applicationService.getRankedCandidatesForJob(jobId, recruiter, page, size);
+    }
+
+    /** Recruiter who owns the job: the AI's reading of this resume (a suggestion, never a decision). */
+    @GetMapping("/{id}/ai-analysis")
+    public AiAnalysisResponse getAiAnalysis(@PathVariable Integer id,
+                                            @AuthenticationPrincipal AuthUser recruiter) {
+        return aiAnalysisService.getForRecruiter(id, recruiter);
     }
 
     @GetMapping("/{id}/resume")

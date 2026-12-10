@@ -124,6 +124,8 @@
               <button (click)="moveStage(app.id, 'REJECTED')" class="btn-reject">Reject</button>
             }
           </div>
+
+          <app-ai-analysis [applicationId]="app.id" />
         </div>
       }
 
