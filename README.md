@@ -1,0 +1,195 @@
+# Smart ATS
+
+An applicant tracking system: candidates apply to jobs with a PDF resume, the resume is scored
+against the job's required skills, and recruiters review ranked candidates and move them through
+a hiring pipeline. An AI layer reads resumes with checked evidence, searches them by meaning,
+answers recruiters' questions with read-only tools, and proposes moves that only a recruiter can
+approve.
+
+Four applications (Java, Python, React, Angular) on Postgres and RabbitMQ, started with one
+command, with tests and CI on every pull request, logs, metrics, dashboards, alerts and a runbook.
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Architecture](#architecture)
+- [Run it](#run-it)
+- [Try it](#try-it)
+- [Tests and CI](#tests-and-ci)
+- [Project layout](#project-layout)
+- [Documentation](#documentation)
+- [Design decisions](#design-decisions)
+
+## What it does
+
+**Candidates** (React portal, http://localhost:5173)
+- Sign up, browse open jobs, apply with a PDF resume.
+- See their applications and stages. A rejection is shown only after a delay (48 hours by
+  default), as many companies do.
+
+**Recruiters** (Angular dashboard, http://localhost:4200)
+- Post and close jobs; see each job's candidates ranked by match score, with the skills found.
+- Move candidates through APPLIED → SCREENING → INTERVIEW → OFFER, or REJECTED.
+- Read the AI's analysis of a resume: each required skill as found (with the resume line as
+  evidence), not found, or unverified.
+- Search all their resumes by meaning and by words ("who has run Kubernetes in production?").
+- Ask the assistant questions in plain English. It looks things up with read-only tools.
+- Approve or decline the assistant's suggestions. Nothing moves until a recruiter approves.
+
+**Security**
+- Login with a JWT in an HttpOnly cookie, bcrypt passwords, CSRF header check.
+- Roles and ownership: a recruiter only ever sees their own jobs' candidates; a candidate only
+  their own applications. "Not yours" answers the same 404 as "does not exist".
+- Login rate limiting, a password-hashing bulkhead, input limits everywhere, no secrets in git.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        RP["Candidate portal<br/>React · :5173"]
+        HD["Recruiter dashboard<br/>Angular · :4200"]
+    end
+
+    CS["Core service<br/>Java 21 · Spring Boot · :8080<br/>login, jobs, applications,<br/>search, assistant, approvals"]
+    RE["Resume engine<br/>Python · FastAPI<br/>PDF text, scoring,<br/>AI analysis, search index"]
+    PG[("Postgres 17<br/>+ pgvector")]
+    MQ[["RabbitMQ<br/>scoring queue"]]
+    FS[("Resume files<br/>shared volume")]
+    LLM(["Language model<br/>Groq, OpenAI-compatible API"])
+
+    RP -->|REST + cookie| CS
+    HD -->|REST + cookie| CS
+    CS -->|SQL| PG
+    CS -->|"publish job (+ request id)"| MQ
+    CS -->|writes| FS
+    CS -->|question embedding| RE
+    CS -->|assistant| LLM
+    MQ -->|consume| RE
+    RE -->|reads| FS
+    RE -->|scores, analyses, passages| PG
+    RE -->|resume analysis| LLM
+```
+
+**An application's journey**
+
+1. The candidate uploads a PDF. The core service checks it, stores the file, saves the
+   application and publishes a message to RabbitMQ, all with one request id for tracing.
+2. The resume engine takes the message, reads the PDF text and scores it against the job's
+   skills, with retries, a retry queue and a "parked" queue for resumes that keep failing.
+3. In the background it asks the language model which skills the resume shows, and keeps a
+   "found" only if the quoted evidence really is in the resume. It also splits the resume into
+   passages with embeddings (a local model) for search.
+4. The recruiter sees the ranked list, the analysis and the search results, all from the core
+   service, which checks ownership on every request.
+
+The resume engine has no port open to the outside: only other containers can reach it.
+
+Not drawn: **Prometheus** collects metrics from the core service, the resume engine and
+RabbitMQ every 15 seconds; **Grafana** shows them on a dashboard, and alert rules point to the
+[runbook](docs/runbook.md).
+
+## Run it
+
+You need Docker (Docker Desktop on Windows or macOS).
+
+```sh
+git clone https://github.com/Monalisakondpan/smart-ats-platform.git
+cd smart-ats-platform
+cp .env.example .env      # then fill in the values (see below)
+docker compose up -d --build
+docker compose ps         # wait until every service says "healthy" (about a minute)
+```
+
+`.env` needs four random secrets: `JWT_SECRET`, `GRAFANA_ADMIN_PASSWORD`, `POSTGRES_PASSWORD` and
+`RABBITMQ_PASSWORD`. `.env.example` explains each one and how to generate them. `LLM_API_KEY` is
+optional: without it the AI analysis and the assistant are off, and everything else works.
+
+| Address | What |
+|---|---|
+| http://localhost:5173 | Candidate portal |
+| http://localhost:4200 | Recruiter dashboard |
+| http://localhost:8080/api | REST API |
+| http://localhost:3000 | Grafana dashboard (user `admin`, password from `.env`) |
+| http://localhost:9090 | Prometheus |
+| http://localhost:15672 | RabbitMQ admin |
+
+Grafana, Prometheus, RabbitMQ and Postgres listen on this computer only.
+
+Stop with `docker compose down`; the data stays in Docker volumes.
+
+## Try it
+
+A new database starts with two accounts (password `ChangeMe123!`, for local use only):
+
+| Account | Role |
+|---|---|
+| `recruiter@smartats.com` | Recruiter, with one open job |
+| `rahul@example.com` | Candidate |
+
+Anyone can sign up as a candidate in the portal. Recruiter accounts are only created on the
+server:
+
+```sh
+docker compose exec core-service java -jar app.jar create-recruiter "Full Name" name@company.com
+```
+
+It asks for the password (or reads `RECRUITER_PASSWORD`).
+
+Sample resumes to upload are in [evals/resumes/](evals/resumes/); turn one into a PDF with
+`python evals/make_pdf.py evals/resumes/farhan-backend.txt farhan.pdf`.
+
+## Tests and CI
+
+| Part | Command | What runs |
+|---|---|---|
+| Java | `cd core-service-java && ./mvnw verify` | Checkstyle, unit tests, integration tests against real Postgres and RabbitMQ (Testcontainers, needs Docker) |
+| Python | `cd resume-engine-python && pip install -r requirements-dev.txt && ruff check . ../evals && pytest` | Lint (incl. security rules), unit tests, replay of recorded AI answers |
+| Angular | `cd hr-dashboard-angular && npm ci && npm run lint && npx ng test --watch=false` | Lint and component tests |
+| React | `cd candidate-portal-react && npm ci && npm run lint && npm run build` | Lint and build |
+| AI evals | `python evals/run_evals.py search` | Search accuracy against an answer key ([evals/](evals/README.md)) |
+| Alerts | see [docs/runbook.md](docs/runbook.md#maintenance-notes) | Unit tests for every alert rule |
+
+GitHub Actions runs all of these, builds every Docker image, and checks the monitoring
+configuration on each pull request ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
+## Project layout
+
+```
+core-service-java/       Spring Boot API: auth, jobs, applications, search, assistant, approvals
+resume-engine-python/    FastAPI worker: PDF text, scoring, AI analysis, search index
+candidate-portal-react/  Candidate website (Vite + React)
+hr-dashboard-angular/    Recruiter website (Angular)
+database/                init.sql for a new database, migrate-*.sql for existing ones
+monitoring/              Prometheus config and alert rules (with tests), Grafana dashboard
+evals/                   AI answer keys, sample resumes, eval runner and results
+loadtest/                k6 load test and its data setup
+docs/                    AI design, performance results, runbook
+```
+
+## Documentation
+
+| Document | About |
+|---|---|
+| [docs/ai.md](docs/ai.md) | How each AI feature works, its guardrails, and what live testing changed |
+| [evals/RESULTS.md](evals/RESULTS.md) | How accurate the AI is, measured, and the decisions the numbers drove |
+| [docs/performance.md](docs/performance.md) | Load test results, the bottlenecks found and how they were fixed |
+| [docs/runbook.md](docs/runbook.md) | What each alert means, how to check it and how to fix it; maintenance tasks |
+
+## Design decisions
+
+- **The AI suggests; people decide.** The assistant's tools can only read, plus one that saves a
+  *proposal*. The AI may propose moving someone forward, never rejecting them or making an
+  offer, which is enforced in code and by a database constraint.
+- **Evidence is checked, not trusted.** A skill counts as found only if the quoted line is really
+  in the resume. Otherwise it is shown as "unverified".
+- **The AI is optional.** Keyword scoring, the pipeline and search by words work without any API
+  key, and an AI outage never blocks hiring.
+- **Resumes are processed through a queue,** so uploads stay fast and a failing resume is retried
+  or set aside without blocking others.
+- **Ownership is checked in the service layer on every request,** not only in the user interface.
+- **Measured, not assumed:** performance changes come from load tests, and AI prompt and model
+  choices from evals. Both documents record the misses too.
+
+Built with the help of GenAI coding tools; every change was reviewed, tested and explained step
+by step.
