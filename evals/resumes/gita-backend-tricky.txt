@@ -1,0 +1,10 @@
+Gita Rao
+gita.rao@example.com | +91 90000 88888
+Backend developer, 4 years
+Experience
+- Built the order service in Java 17 with Spring Boot 3.
+- Ran Postgres 15 on RDS; wrote the migrations and tuned the slow queries.
+- Deployed every service to our K8s clusters with Argo CD.
+- I have not used Docker myself; container images were built by the platform team.
+- Want to learn Kafka next year; today our services talk over REST.
+Skills: Java, Spring Boot, Postgres, K8s, REST

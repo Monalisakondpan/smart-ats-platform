@@ -400,6 +400,13 @@ class ApplicationFlowIT {
             String wordsOnly = priya.get("/api/search/resumes?q=Kubernetes").body();
             assertThat(wordsOnly).contains("\"byMeaning\":false", "\"applicationId\":" + byWords)
                     .doesNotContain("\"applicationId\":" + byMeaning + ",");
+            // Any important word is enough: the passage has "Kubernetes" but not "payments".
+            assertThat(priya.get("/api/search/resumes?q=Kubernetes%20payments").body())
+                    .contains("\"applicationId\":" + byWords);
+            // Only stop words (and query syntax): nothing to match, and no error.
+            HttpResponse<String> stopWords = priya.get("/api/search/resumes?q=the%20and%20%22%20%7C%20or");
+            assertThat(stopWords.statusCode()).isEqualTo(200);
+            assertThat(stopWords.body()).contains("\"results\":[]");
         } finally {
             embeddingUp = true;
         }

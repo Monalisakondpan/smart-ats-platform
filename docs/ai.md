@@ -43,6 +43,9 @@ recruiter dashboard: "AI analysis" button -> GET /api/applications/{id}/ai-analy
 
 ## 2. Resume search
 
+> Since the evals (section 5), the word half matches **any** important word of the question
+> (stemmed, stop words removed), and passages with more of the words rank higher.
+
 A recruiter types a question; the answer is the best passage of each matching resume, from
 **their own jobs only** (the SQL is scoped to the logged-in recruiter).
 
@@ -174,3 +177,24 @@ said it awaits approval; Farhan stayed in SCREENING. Asked to reject a candidate
 In that answer it first tried an application id it made up (12345): the tool answered "not
 found", so the guess did no harm. That is why every tool checks ownership instead of trusting the
 model.
+
+## 5. Evals: how accurate is it?
+
+Answer keys written before any model ran, a runner that scores the AI against them, and recorded
+results. Everything is in [evals/](../evals/README.md); the numbers are in
+[evals/RESULTS.md](../evals/RESULTS.md).
+
+| Eval | Measures | In CI |
+|---|---|---|
+| Resume analysis (15 cases, 90 decisions, incl. tricky wording and a prompt injection) | Precision, recall, false claims and whether our evidence check caught them, injection resisted, time | Recorded answers re-scored through today's code (no model call) |
+| Search by meaning (11 questions + 3 with no right answer) | Right resume first, in the top 3, close enough to be shown | Yes, with the local embedding model |
+| Search as the product does it | The same, through the real API | No (needs the running app) |
+
+**Decisions the evals made:**
+
+- **Prompt v2** for resume analysis: v1 missed short names ("K8s", "Postgres") on the small
+  model (recall 92%); v2 scores 100% on both models.
+- **Keep the small model** (`gpt-oss-20b`): with v2 it matches the large one on this set, and it
+  is faster and lighter on the provider's limits.
+- **Search by any word** instead of every word: the right resume first went from 4 to 9 of 11,
+  at the cost of more weak "same words" matches (details in RESULTS.md).

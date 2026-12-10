@@ -33,11 +33,19 @@ public class ResumeSearchRepository {
                 ORDER BY c.embedding <=> CAST(:vector AS vector)
                 LIMIT 50
             ),
+            -- The question's important words (stemmed, stop words removed), joined with OR: a passage
+            -- needs any of them, and one with more of them ranks higher. Requiring ALL words found
+            -- nothing for questions like "payment systems backend" (measured by evals/run_evals.py).
+            -- Each word is quoted, so nothing in the question is read as query syntax.
+            words AS (
+                SELECT to_tsquery('simple', string_agg(quote_literal(lexeme), ' | ')) AS q
+                FROM unnest(tsvector_to_array(to_tsvector('english', :query))) AS lexeme
+            ),
             by_words AS (
-                SELECT c.id, row_number() OVER (ORDER BY ts_rank_cd(c.content_tsv, q) DESC) AS pos
-                FROM resume_chunks c, websearch_to_tsquery('english', :query) q
-                WHERE c.content_tsv @@ q AND c.application_id IN (SELECT id FROM scope)
-                ORDER BY ts_rank_cd(c.content_tsv, q) DESC
+                SELECT c.id, row_number() OVER (ORDER BY ts_rank_cd(c.content_tsv, w.q) DESC) AS pos
+                FROM resume_chunks c, words w
+                WHERE w.q IS NOT NULL AND c.content_tsv @@ w.q AND c.application_id IN (SELECT id FROM scope)
+                ORDER BY ts_rank_cd(c.content_tsv, w.q) DESC
                 LIMIT 50
             ),
             fused AS (

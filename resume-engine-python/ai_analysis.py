@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 # Bump when the prompt or schema changes: every stored result records which version made it,
 # and the evals compare versions.
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"  # v2: short and alternative names count (evals: 20b recall 92% -> see evals/RESULTS.md)
 
 MAX_RESUME_CHARS = 12_000  # about 3,000 tokens: plenty for a resume, bounded cost per call
 MAX_SUMMARY_CHARS = 600
@@ -54,7 +54,11 @@ SYSTEM_PROMPT = """You review resumes for a recruiter. For each required skill, 
 resume shows it.
 
 Rules:
-- Use only the resume text. Do not guess from the job title or general knowledge.
+- Use only the resume text. Do not guess from the job title.
+- A skill counts when the resume names it by a common short or alternative name, for example \
+"K8s" for Kubernetes, "Postgres" for PostgreSQL, "TS" for TypeScript, "a11y" for accessibility.
+- A skill does not count when the resume says the person has not used it or only wants to learn \
+it, or names a different tool for the same job (for example Playwright is not Cypress).
 - "evidence" must be copied word for word from the resume: the sentence or line that shows the \
 skill. Do not shorten, fix or paraphrase it. If the skill is not shown, set found to false and \
 evidence to "".
@@ -229,13 +233,14 @@ class OpenAICompatibleClient:
                 data = json.loads(response.read())
         except urllib.error.HTTPError as exc:
             retry_after = _seconds(exc.headers.get("Retry-After")) if exc.headers else None
+            code = _error_code(exc)
             if exc.code == 429 or exc.code >= 500:
-                raise TransientLlmError(f"HTTP {exc.code}", retry_after) from exc
+                raise TransientLlmError(f"HTTP {exc.code} ({code})", retry_after) from exc
             # 400 can be the model failing the schema: once more may work, so let the worker
             # count attempts. 401/403/404 (key, model) never fix themselves.
             if exc.code == 400:
-                raise TransientLlmError("HTTP 400") from exc
-            raise PermanentLlmError(f"HTTP {exc.code}") from exc
+                raise TransientLlmError(f"HTTP 400 ({code})") from exc
+            raise PermanentLlmError(f"HTTP {exc.code} ({code})") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise TransientLlmError(f"Connection problem: {exc}") from exc
         except json.JSONDecodeError as exc:
@@ -249,6 +254,17 @@ class OpenAICompatibleClient:
             raise TransientLlmError("Answer was not a JSON object")
         usage = data.get("usage") or {}
         return LlmReply(content, int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
+
+
+def _error_code(exc: urllib.error.HTTPError) -> str:
+    """The provider's error code (for example "json_validate_failed"), never its message: the
+    message can quote the resume."""
+    try:
+        error = json.loads(exc.read(4096)).get("error") or {}
+        code = str(error.get("code") or error.get("type") or "unknown")
+    except (ValueError, OSError, AttributeError):
+        return "unknown"
+    return re.sub(r"[^A-Za-z0-9_.-]", "", code)[:40] or "unknown"
 
 
 def _seconds(value: str | None) -> float | None:

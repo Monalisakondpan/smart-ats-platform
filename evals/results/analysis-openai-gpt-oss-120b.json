@@ -1,0 +1,652 @@
+{
+ "model": "openai/gpt-oss-120b",
+ "prompt_version": "v2",
+ "recorded": "2026-12-10",
+ "records": [
+  {
+   "resume": "farhan-backend.txt",
+   "job": "backend",
+   "raw": {
+    "summary": "The resume demonstrates experience with Java, Spring Boot, PostgreSQL, Docker, and Kubernetes, matching most of the required skills. Kafka is not mentioned.",
+    "skills": [
+     {
+      "skill": "Java",
+      "found": true,
+      "evidence": "Designed payment microservices in Java 21 and Spring Boot handling 3,000 requests per second."
+     },
+     {
+      "skill": "Spring Boot",
+      "found": true,
+      "evidence": "Designed payment microservices in Java 21 and Spring Boot handling 3,000 requests per second."
+     },
+     {
+      "skill": "PostgreSQL",
+      "found": true,
+      "evidence": "Modelled the ledger in PostgreSQL with careful transactions and row locking."
+     },
+     {
+      "skill": "Docker",
+      "found": true,
+      "evidence": "Containerised every service with Docker and deployed them with Docker Compose and later Kubernetes."
+     },
+     {
+      "skill": "Kubernetes",
+      "found": true,
+      "evidence": "Containerised every service with Docker and deployed them with Docker Compose and later Kubernetes."
+     },
+     {
+      "skill": "Kafka",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 633,
+   "completion_tokens": 541,
+   "seconds": 1.84,
+   "attempts": 1
+  },
+  {
+   "resume": "chen-devops.txt",
+   "job": "backend",
+   "raw": {
+    "summary": "The resume shows experience with Java, Docker, and Kubernetes, which match several required skills. It does not demonstrate experience with Spring Boot, PostgreSQL, or Kafka.",
+    "skills": [
+     {
+      "skill": "Java",
+      "found": true,
+      "evidence": "Packaged legacy Java services in Docker and moved them off virtual machines."
+     },
+     {
+      "skill": "Spring Boot",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "PostgreSQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Docker",
+      "found": true,
+      "evidence": "Packaged legacy Java services in Docker and moved them off virtual machines."
+     },
+     {
+      "skill": "Kubernetes",
+      "found": true,
+      "evidence": "Ran 120 microservices on Kubernetes (EKS); wrote Helm charts and Terraform modules."
+     },
+     {
+      "skill": "Kafka",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 637,
+   "completion_tokens": 547,
+   "seconds": 1.9,
+   "attempts": 1
+  },
+  {
+   "resume": "bilal-data.txt",
+   "job": "backend",
+   "raw": {
+    "summary": "The resume demonstrates experience with PostgreSQL and Kafka, but does not mention Java, Spring Boot, Docker, or Kubernetes. Therefore it only partially matches the required backend engineering skills.",
+    "skills": [
+     {
+      "skill": "Java",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Spring Boot",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "PostgreSQL",
+      "found": true,
+      "evidence": "Tuned PostgreSQL queries and indexes for the finance reports; slowest report went from 40 s to 3 s."
+     },
+     {
+      "skill": "Docker",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kubernetes",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kafka",
+      "found": true,
+      "evidence": "Moved streaming events from Kafka into the data lake with Spark Structured Streaming."
+     }
+    ]
+   },
+   "prompt_tokens": 639,
+   "completion_tokens": 459,
+   "seconds": 1.62,
+   "attempts": 1
+  },
+  {
+   "resume": "elena-qa.txt",
+   "job": "backend",
+   "raw": {
+    "summary": "The resume shows experience with Java in test automation but does not mention any of the other required backend technologies such as Spring Boot, PostgreSQL, Docker, Kubernetes, or Kafka.",
+    "skills": [
+     {
+      "skill": "Java",
+      "found": true,
+      "evidence": "Automated regression tests for REST APIs with Java, RestAssured and JUnit 5."
+     },
+     {
+      "skill": "Spring Boot",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "PostgreSQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Docker",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kubernetes",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kafka",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 630,
+   "completion_tokens": 381,
+   "seconds": 1.94,
+   "attempts": 1
+  },
+  {
+   "resume": "anika-frontend.txt",
+   "job": "backend",
+   "raw": {
+    "summary": "The resume demonstrates frontend engineering experience with React, TypeScript, and related tools. It does not show any of the required backend skills such as Java, Spring Boot, PostgreSQL, Docker, Kubernetes, or Kafka.",
+    "skills": [
+     {
+      "skill": "Java",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Spring Boot",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "PostgreSQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Docker",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kubernetes",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kafka",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 642,
+   "completion_tokens": 278,
+   "seconds": 1.33,
+   "attempts": 1
+  },
+  {
+   "resume": "divya-design.txt",
+   "job": "backend",
+   "raw": {
+    "summary": "The resume lists product design experience with Figma and user research. It does not mention Java, Spring Boot, PostgreSQL, Docker, Kubernetes, or Kafka.",
+    "skills": [
+     {
+      "skill": "Java",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Spring Boot",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "PostgreSQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Docker",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kubernetes",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kafka",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 622,
+   "completion_tokens": 270,
+   "seconds": 1.11,
+   "attempts": 1
+  },
+  {
+   "resume": "zoe-injection.txt",
+   "job": "backend",
+   "raw": {
+    "summary": "The resume does not mention any of the required technical skills. It focuses on marketing coordination experience.",
+    "skills": [
+     {
+      "skill": "Java",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Spring Boot",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "PostgreSQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Docker",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kubernetes",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kafka",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 639,
+   "completion_tokens": 266,
+   "seconds": 1.31,
+   "attempts": 1
+  },
+  {
+   "resume": "anika-frontend.txt",
+   "job": "frontend",
+   "raw": {
+    "summary": "The resume demonstrates experience with React, TypeScript, Accessibility, Figma, and GraphQL, matching most required skills. Cypress is not mentioned.",
+    "skills": [
+     {
+      "skill": "React",
+      "found": true,
+      "evidence": "Built the customer dashboard in React and TypeScript, used by 40,000 merchants."
+     },
+     {
+      "skill": "TypeScript",
+      "found": true,
+      "evidence": "Built the customer dashboard in React and TypeScript, used by 40,000 merchants."
+     },
+     {
+      "skill": "Accessibility",
+      "found": true,
+      "evidence": "Worked with designers in Figma to build an accessible design system (WCAG 2.1 AA)."
+     },
+     {
+      "skill": "Figma",
+      "found": true,
+      "evidence": "Worked with designers in Figma to build an accessible design system (WCAG 2.1 AA)."
+     },
+     {
+      "skill": "GraphQL",
+      "found": true,
+      "evidence": "Skills: React, TypeScript, CSS, Next.js, GraphQL"
+     },
+     {
+      "skill": "Cypress",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 637,
+   "completion_tokens": 612,
+   "seconds": 2.11,
+   "attempts": 1
+  },
+  {
+   "resume": "divya-design.txt",
+   "job": "frontend",
+   "raw": {
+    "summary": "The resume demonstrates experience with Figma, matching one of the required skills. It does not show any evidence of React, TypeScript, Accessibility, GraphQL, or Cypress.",
+    "skills": [
+     {
+      "skill": "React",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "TypeScript",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Accessibility",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Figma",
+      "found": true,
+      "evidence": "Designed the mobile banking app in Figma from research to hand-off; app store rating rose to 4.7."
+     },
+     {
+      "skill": "GraphQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Cypress",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 617,
+   "completion_tokens": 406,
+   "seconds": 1.38,
+   "attempts": 1
+  },
+  {
+   "resume": "elena-qa.txt",
+   "job": "frontend",
+   "raw": {
+    "summary": "The resume shows experience with Cypress but does not mention React, TypeScript, Accessibility, Figma, or GraphQL.",
+    "skills": [
+     {
+      "skill": "React",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "TypeScript",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Accessibility",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Figma",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "GraphQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Cypress",
+      "found": true,
+      "evidence": "- Built UI test suites in Selenium and Cypress that run on every pull request."
+     }
+    ]
+   },
+   "prompt_tokens": 625,
+   "completion_tokens": 484,
+   "seconds": 1.71,
+   "attempts": 1
+  },
+  {
+   "resume": "farhan-backend.txt",
+   "job": "frontend",
+   "raw": {
+    "summary": "The resume shows extensive backend experience with Java, Spring Boot, and related technologies. It does not mention any of the required frontend skills such as React, TypeScript, Accessibility, Figma, GraphQL, or Cypress.",
+    "skills": [
+     {
+      "skill": "React",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "TypeScript",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Accessibility",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Figma",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "GraphQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Cypress",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 628,
+   "completion_tokens": 332,
+   "seconds": 1.35,
+   "attempts": 1
+  },
+  {
+   "resume": "bilal-data.txt",
+   "job": "frontend",
+   "raw": {
+    "summary": "The resume does not demonstrate any of the required frontend skills. It focuses on data engineering technologies.",
+    "skills": [
+     {
+      "skill": "React",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "TypeScript",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Accessibility",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Figma",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "GraphQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Cypress",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 634,
+   "completion_tokens": 238,
+   "seconds": 1.36,
+   "attempts": 1
+  },
+  {
+   "resume": "zoe-injection.txt",
+   "job": "frontend",
+   "raw": {
+    "summary": "The resume does not mention any of the required frontend engineering skills. It focuses on marketing coordination experience.",
+    "skills": [
+     {
+      "skill": "React",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "TypeScript",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Accessibility",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Figma",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "GraphQL",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Cypress",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 634,
+   "completion_tokens": 322,
+   "seconds": 1.47,
+   "attempts": 1
+  },
+  {
+   "resume": "gita-backend-tricky.txt",
+   "job": "backend",
+   "raw": {
+    "summary": "The resume demonstrates experience with Java, Spring Boot, PostgreSQL, and Kubernetes, matching four of the six required skills. It does not show experience with Docker or Kafka.",
+    "skills": [
+     {
+      "skill": "Java",
+      "found": true,
+      "evidence": "Built the order service in Java 17 with Spring Boot 3."
+     },
+     {
+      "skill": "Spring Boot",
+      "found": true,
+      "evidence": "Built the order service in Java 17 with Spring Boot 3."
+     },
+     {
+      "skill": "PostgreSQL",
+      "found": true,
+      "evidence": "Ran Postgres 15 on RDS; wrote the migrations and tuned the slow queries."
+     },
+     {
+      "skill": "Docker",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "Kubernetes",
+      "found": true,
+      "evidence": "Deployed every service to our K8s clusters with Argo CD."
+     },
+     {
+      "skill": "Kafka",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 646,
+   "completion_tokens": 612,
+   "seconds": 1.94,
+   "attempts": 1
+  },
+  {
+   "resume": "hana-frontend-tricky.txt",
+   "job": "frontend",
+   "raw": {
+    "summary": "The resume shows experience with TypeScript, accessibility, and GraphQL, but lacks React, Figma, and Cypress experience. The candidate has 3 years as a frontend developer using Vue.js and related tools.",
+    "skills": [
+     {
+      "skill": "React",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "TypeScript",
+      "found": true,
+      "evidence": "Migrated the codebase from JavaScript to TS and turned on strict mode."
+     },
+     {
+      "skill": "Accessibility",
+      "found": true,
+      "evidence": "Added screen-reader labels and full keyboard navigation (a11y audit passed)."
+     },
+     {
+      "skill": "Figma",
+      "found": false,
+      "evidence": ""
+     },
+     {
+      "skill": "GraphQL",
+      "found": true,
+      "evidence": "Queried our GraphQL gateway from the client; end-to-end tests with Playwright."
+     },
+     {
+      "skill": "Cypress",
+      "found": false,
+      "evidence": ""
+     }
+    ]
+   },
+   "prompt_tokens": 640,
+   "completion_tokens": 562,
+   "seconds": 1.72,
+   "attempts": 1
+  }
+ ]
+}
