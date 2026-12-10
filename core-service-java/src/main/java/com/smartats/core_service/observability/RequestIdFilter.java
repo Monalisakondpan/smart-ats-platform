@@ -38,7 +38,6 @@ public class RequestIdFilter extends OncePerRequestFilter {
     // An ID sent by a caller is reused only if it looks safe: it ends up in logs, and a value with
     // line breaks or JSON characters could forge fake log lines ("log injection").
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9-]{8,64}");
-    private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
     private static final int MAX_LOGGED = 512;
 
     @Override
@@ -75,10 +74,11 @@ public class RequestIdFilter extends OncePerRequestFilter {
         if (value == null) {
             return "";
         }
-        // Every control character (tabs, NUL, escapes), then line breaks with String.replaceAll last:
-        // that is the form CodeQL recognises as a log-injection fix.
-        String clean = CONTROL.matcher(value).replaceAll("_").replaceAll("[\\r\\n]", "_");
-        return clean.length() > MAX_LOGGED ? clean.substring(0, MAX_LOGGED) + "..." : clean;
+        String cut = value.length() > MAX_LOGGED ? value.substring(0, MAX_LOGGED) + "..." : value;
+        // Allow-list: only characters a URL path and an HTTP method normally contain survive; anything
+        // else (line breaks, control characters, spaces, quotes) becomes "_". Done last, so the value
+        // that reaches the log is exactly this result (the form CodeQL recognises as a sanitiser).
+        return cut.replaceAll("[^A-Za-z0-9/._~%:?&=+@!$*,;-]", "_");
     }
 
     /** Health checks run every few seconds; logging each one would bury the real traffic. */
