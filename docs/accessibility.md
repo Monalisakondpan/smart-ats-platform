@@ -42,10 +42,9 @@ Already in place before the audit: labelled login and sign-up forms, errors anno
 
 ## Known gaps
 
-- **Score updates are not announced.** When a resume finishes scoring, the list updates silently;
-  a screen-reader user has to re-read it. An `aria-live` summary ("Your application was scored")
-  would fix it.
-- **Focus after choosing a job stays on the job.** Moving focus to the apply form (or the candidate
-  list) would save keyboard users several Tab presses.
+- **Fixed since:** the portal announces "Application #N has been processed…" in a polite live
+  region when scoring finishes, and choosing a job moves focus to the apply form. The dark theme
+  (black, white, dark orange) passes the browser audit's colour-contrast rule on all 7 screens.
+- **Dashboard focus after choosing a job stays on the job** (the candidate list is next to it).
 - **No manual screen-reader test yet** (NVDA, VoiceOver). Automated tools catch roughly a third to
   half of real problems; a short manual pass is the next step.

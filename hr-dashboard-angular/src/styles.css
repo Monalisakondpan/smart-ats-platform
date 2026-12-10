@@ -3,6 +3,13 @@
 /* Accessibility: every focusable element shows where the keyboard is. Component styles may
    refine this, but nothing may remove it. */
 :where(a, button, input, select, textarea, summary):focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid #ff8c00;
   outline-offset: 2px;
 }
+
+/* Theme: black page, white text, dark-orange headings and accents. */
+html, body { background: #000000; color: #ffffff; color-scheme: dark; }
+h1, h2, h3, h4 { color: #ff8c00; }
+a { color: #ff8c00; }
+input, select, textarea { background: #0a0a0a; color: #ffffff; border-color: #4d4d4d; }
+input::placeholder, textarea::placeholder { color: #a3a3a3; }
