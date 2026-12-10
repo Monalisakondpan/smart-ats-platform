@@ -28,6 +28,9 @@ function App() {
 
   // The pending auto-refresh timer. A ref, not state: changing it must not redraw the page.
   const refreshTimer = useRef(null);
+  // Screen readers: one always-present live region, told when scoring finishes.
+  const [announcement, setAnnouncement] = useState('');
+  const applyTitle = useRef(null);
 
   const isCandidate = user?.role === 'CANDIDATE';
 
@@ -72,6 +75,8 @@ function App() {
       const app = data?.items.find((a) => a.id === applicationId);
       if (app?.stage === 'APPLIED' && triesLeft > 1) {
         refreshUntilReviewed(applicationId, triesLeft - 1);
+      } else if (app && app.stage !== 'APPLIED') {
+        setAnnouncement(`Application #${app.id} has been processed and is now under review.`);
       }
     }, REFRESH_EVERY_MS);
   }
@@ -212,7 +217,7 @@ function App() {
     rightColumn = (
       <>
         <section className="card">
-          <h2>Apply for Selected Role</h2>
+          <h2 ref={applyTitle} tabIndex={-1}>Apply for Selected Role</h2>
           {!selectedJob ? (
             <p className="muted">Select a job on the left to apply.</p>
           ) : alreadyApplied ? (
@@ -268,6 +273,7 @@ function App() {
       </header>
 
       <main>
+      <p className="visually-hidden" aria-live="polite">{announcement}</p>
       {statusMsg.text && (
         <div
           className={`banner ${statusMsg.type}`}
@@ -300,6 +306,8 @@ function App() {
                       onClick={() => {
                         setSelectedJob(job);
                         setStatusMsg({ type: '', text: '' });
+                        // Keyboard and screen-reader users land on the form for this job.
+                        requestAnimationFrame(() => applyTitle.current?.focus());
                       }}
                     >
                       {job.title}

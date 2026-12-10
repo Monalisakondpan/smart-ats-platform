@@ -381,3 +381,16 @@
 .suggestion-move { margin-top: 4px; font-size: 14px; }
 .suggestion-reason { margin: 6px 0; color: #e5e5e5; font-style: italic; }
 .suggestion-actions { display: flex; gap: 8px; align-items: center; }
+
+/* Assistant: the question box takes the full row, so the example question is readable */
+#assistant-question { flex: 1 1 100%; min-width: 0; }
+
+/* Tablets and phones: one column, wrapping header */
+@media (max-width: 900px) {
+  .grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  header { flex-wrap: wrap; gap: 8px; }
+  .header-actions { flex-wrap: wrap; }
+  .panel { padding: 14px; }
+}

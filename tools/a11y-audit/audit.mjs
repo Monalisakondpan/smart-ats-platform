@@ -47,7 +47,8 @@ async function keyboardChoosesAJob(page, name, presses = 40) {
     if (await page.evaluate(() => document.activeElement?.classList.contains('job-select'))) {
       await page.keyboard.press('Enter');
       await page.waitForTimeout(800);
-      const pressed = await page.evaluate(() => document.activeElement.getAttribute('aria-pressed'));
+      // The portal moves focus to the apply form after a choice, so check the pressed job button itself.
+      const pressed = await page.evaluate(() => document.querySelector('.job-select[aria-pressed="true"]') ? 'true' : 'false');
       const ok = pressed === 'true';
       if (!ok) problems++;
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: keyboard reaches a job after ${i} Tab(s), Enter selects it`);
