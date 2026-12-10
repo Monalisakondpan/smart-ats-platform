@@ -188,6 +188,7 @@ docs/                    AI design, performance results, runbook
 | [evals/RESULTS.md](evals/RESULTS.md) | How accurate the AI is, measured, and the decisions the numbers drove |
 | [docs/performance.md](docs/performance.md) | Load test results, the bottlenecks found and how they were fixed |
 | [docs/privacy.md](docs/privacy.md) | What personal data is kept, who sees it, what goes to the AI provider, retention, known gaps |
+| [docs/threat-model.md](docs/threat-model.md) | STRIDE threat model: trust boundaries, threats, controls and where each is tested; SAST with CodeQL |
 | [docs/adr/](docs/adr/README.md) | Design decisions: outbox, AI suggests / people decide, hybrid search, queue retries |
 | [docs/code-review.md](docs/code-review.md) | How changes are reviewed, with the real bugs each rule catches |
 | [docs/integrations.md](docs/integrations.md) | CSV export, candidate emails, the signed webhook, and the outbox that delivers them |

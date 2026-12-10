@@ -178,6 +178,22 @@ In that answer it first tried an application id it made up (12345): the tool ans
 found", so the guess did no harm. That is why every tool checks ownership instead of trusting the
 model.
 
+## 4b. Screening workflow (LangGraph)
+
+`resume-engine-python/screening_graph.py` expresses the screening steps as a LangGraph state graph:
+
+- **analyse** calls the model. A transient error (rate limit, timeout) loops back to **analyse**, up to
+  3 attempts; a permanent error (bad key) goes straight to **failed**.
+- **guardrail** checks the verified evidence. All quotes verified and at least 75% of the required skills
+  found → **propose**; fewer → **no_action**.
+- Any **UNVERIFIED** quote (the model claimed something its quote does not prove) → **human_review**, which
+  pauses the run with `interrupt()` and a checkpointer. The run resumes with the reviewer's answer; anything
+  but an explicit accept ends in **no_action**.
+- **propose** only produces a suggestion. A recruiter still approves it in the dashboard (section 4).
+
+`test_screening_graph.py` covers every branch, the retry limit and the pause/resume with a fake model.
+Removing the guardrail's human-review branch makes 4 of its tests fail.
+
 ## 5. Evals: how accurate is it?
 
 Answer keys written before any model ran, a runner that scores the AI against them, and recorded
