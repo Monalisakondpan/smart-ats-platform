@@ -18,6 +18,9 @@ export class ApiError extends Error {
  *     (CsrfHeaderFilter) refuses changes without it.
  * Returns the parsed JSON (or null for an empty reply). Throws ApiError on any non-2xx.
  */
+/** A list with nothing loaded yet, in the API's page shape. */
+export const EMPTY_PAGE = { items: [], page: 0, size: 0, totalItems: 0, totalPages: 0 };
+
 export async function api(path, { method = 'GET', body, json } = {}) {
   const headers = {};
   if (method !== 'GET') headers['X-Requested-With'] = 'XMLHttpRequest';

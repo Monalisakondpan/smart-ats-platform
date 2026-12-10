@@ -1,6 +1,7 @@
 package com.smartats.core_service.dto;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -15,5 +16,10 @@ public record ApplicationResponse(
         String parseStatus,
         BigDecimal matchScore,
         List<String> extractedSkills,
-        LocalDateTime appliedAt) {
+        LocalDateTime appliedAt,
+        /*
+         * Only for REJECTED: when the candidate starts to see it (until then they see the stage before).
+         * An Instant ("...Z"), so every browser shows it in its own time zone.
+         */
+        Instant rejectionShownToCandidateAt) {
 }

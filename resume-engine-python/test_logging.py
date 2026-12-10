@@ -68,8 +68,7 @@ def test_a_retry_keeps_the_request_id(monkeypatch):
     def fail(payload):
         raise ConnectionError("database is down")
 
-    monkeypatch.setattr(main.time, "sleep", lambda seconds: None)
     channel = deliver({"x-request-id": "trace-1234abcd"}, monkeypatch, process=fail)
     retry = channel.published[0]
-    assert retry["routing_key"] == main.RESUME_QUEUE
+    assert retry["routing_key"] == main.RETRY_QUEUE
     assert retry["properties"].headers == {"x-request-id": "trace-1234abcd", "retries": 1}

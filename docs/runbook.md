@@ -122,7 +122,7 @@ docker compose logs --since 20m resume-engine
 
 - Its readiness says `"queue":"DOWN"`: it lost its RabbitMQ connection. It retries every 3 seconds by itself. Check that RabbitMQ is up.
 - `"database":"DOWN"`: it cannot save scores. Check Postgres.
-- In the RabbitMQ admin page, under Queues, look at `resume.parse.queue`. **Consumers = 0** means nothing is listening.
+- In the RabbitMQ admin page, under Queues, look at `resume.parse.queue`. **Consumers = 0** means nothing is listening. Normally it shows one consumer per worker (`SCORING_WORKERS`, default 2); readiness also reports `"workers": "2/2"`.
 
 **Fix:** `docker compose restart resume-engine`. Waiting resumes are then scored in order, and
 nothing is lost: messages are only removed after they are processed.
@@ -135,24 +135,49 @@ than uploads (compare with [ScoringStalled](#scoringstalled), where nothing move
 **Check:** Grafana, panels "Resumes processed" and "Scoring time (p95)". Is each resume slower
 than usual (very large PDFs), or are there simply more uploads?
 
-**Fix:** it usually drains by itself once the burst is over. If it keeps growing, the worker
-needs more capacity. Running more workers is planned for Phase 4.
+**Fix:** it usually drains by itself once the burst is over. If it keeps growing, add workers:
+set `SCORING_WORKERS=4` in `.env`, then `docker compose up -d resume-engine`. They are threads in one
+process, so they help most when time goes to waiting (database, disk); for CPU-heavy PDF parsing,
+check the effect on "Scoring time (p95)" before adding more. Measured: 2 workers ~360 resumes/s,
+4 workers ~450/s on a small PDF (see [performance.md](performance.md#scoring-throughput)).
 
 ## ResumesParkedAsFailed
 
-**Means:** at least one resume could never be scored and was moved to `resume.parse.failed`.
-Either it was permanently broken (not a real PDF, file missing, job deleted), or it failed 5
-times in a row. Its application shows parse status `FAILED`, so the recruiter knows to open the
-resume by hand.
+**Means:** at least one resume was moved to `resume.parse.failed` (parked). One of:
 
-**Check:** in the RabbitMQ admin page, open Queues, then `resume.parse.failed`, then **Get messages**,
-and set **Ack mode** to *Nack message requeue true*, so the messages are only viewed, not removed.
-The `error` header says why each one failed, and `x-request-id` lets you find its logs.
+- **Permanently broken:** not a real PDF, file missing, job deleted. Parked at once.
+- **Failed 5 times** with a temporary error (for example the database was down). Each retry
+  waits 10 seconds in `resume.parse.retry`, so this takes about a minute of continuous failure.
+- **Poison message:** it was in progress twice when a worker died or lost its connection. It is
+  parked instead of tried a third time, so one bad file cannot crash the worker forever. If the
+  worker could not even do that, RabbitMQ parks it itself after 3 unconfirmed deliveries
+  (reason `delivery_limit`).
+
+Its application shows parse status `FAILED`, so the recruiter knows to open the resume by hand.
+
+**Check:** list them with the reason for each. This changes nothing:
+
+```sh
+docker compose exec resume-engine python replay_failed.py
+```
+
+Each line has the application number and why it was parked. Find its logs with the
+`x-request-id` (see [Follow one user's problem](#follow-one-users-problem-with-a-request-id)).
 
 **Fix**
 
 - Broken files: nothing to fix in the system. The recruiter reviews the resume by hand.
-- Many failures with the same temporary cause (for example, the database was down for a long time): fix the cause, then ask the candidates to re-upload. A one-click "retry failed resumes" tool is planned for Phase 4.
+- A temporary cause (database outage, a bug that is now fixed): fix it first, then send them back:
+
+  ```sh
+  docker compose exec resume-engine python replay_failed.py --replay            # all of them
+  docker compose exec resume-engine python replay_failed.py --replay --limit 5  # oldest 5 first
+  ```
+
+  Each one is marked PENDING again ("Scoring..." on the dashboard) and starts with a clean retry
+  count. If the cause is still there, the worker parks it again; nothing is lost either way.
+- Poison messages: do not replay them until the bug that crashed the worker is fixed, or they
+  will crash it again (twice, then they are parked again).
 
 ## ResumesNotQueued
 
@@ -162,26 +187,72 @@ The `error` header says why each one failed, and `x-request-id` lets you find it
 **Check:** is RabbitMQ up? Run `docker compose ps rabbitmq`, then `docker compose logs --since 15m core-service | grep "Could not queue"`.
 
 **Fix:** bring RabbitMQ back (see [ServiceDown](#servicedown)). New uploads then work again.
-Applications already marked `FAILED` need the candidate to re-upload; this is the same Phase 4
-retry tool as above.
+Applications already marked `FAILED` this way need the candidate to re-upload.
+`replay_failed.py` cannot help here: these messages never reached RabbitMQ, so they are not in
+`resume.parse.failed`. (Known gap: a tool that re-queues them from the database would fix it.)
 
 ## PossiblePasswordGuessing
 
-**Means:** more than 20 failed logins in 10 minutes. That can be someone trying passwords, or
-one confused user, or a broken client that keeps retrying.
+**Means:** more than 20 failed or blocked logins in 10 minutes. That can be someone trying
+passwords, or one confused user, or a broken client that keeps retrying.
+
+**What already protects you:** the login rate limiter. After 5 wrong passwords for one account
+from one address, that pair is locked for 15 minutes; after 20 failures from one address, that
+address is locked for every account. Locked attempts get HTTP 429 with a `Retry-After` header,
+even with the right password, and show up as `outcome="blocked"`. So this alert usually means
+"an attack is happening and is being stopped", not "an attack is succeeding".
 
 **Check**
 
 ```sh
-docker compose logs --since 15m core-service | grep '"Login failed"'
+docker compose logs --since 15m core-service | grep -E '"Login (failed|blocked)'
 ```
 
 Look at the timing. Many attempts per second point to a script; a few per minute point to a person.
+On the dashboard, the "Logins" chart splits success, failure and blocked.
 
-**Fix:** if it is an attack, the immediate option is to block the source at the network level.
-Built-in login rate limiting is planned for Phase 4. Passwords are stored as bcrypt hashes, and
-login answers take the same time whether or not the email exists, so guessing is slow and leaks
-nothing.
+**Fix**
+
+- One real user locked out: it ends by itself after 15 minutes. Restarting `core-service` also
+  clears all locks (they live in memory), but only do that if the user cannot wait.
+- An attack that keeps going: block the source address at the network level.
+- Limits are set with `LOGIN_MAX_FAILURES_PER_ACCOUNT`, `LOGIN_MAX_FAILURES_PER_ADDRESS` and
+  `LOGIN_WINDOW_MINUTES` on the `core-service` container.
+- Known limit: locks are per container. With several `core-service` copies, each counts on its
+  own; a shared store (such as Redis) would be needed then.
+
+## PasswordHashingBusy
+
+**Means:** more than 50 sign-ups or logins got **503 "busy, try again"** in 10 minutes.
+Passwords are hashed with bcrypt, which is slow on purpose (about 60 ms of CPU each). The
+password-hashing bulkhead lets only a few hashes run at once (by default a quarter of the CPU cores), so
+a flood of sign-ups or logins cannot take every core. Requests that find no free slot within
+100 ms get 503 with `Retry-After: 1` instead of waiting.
+
+**What this protects:** everything else. Without the bulkhead, 128 sign-ups per second made the
+whole API slow (job board p95 5.0 s); with it, the job board answered in 2 ms (p50) during the
+same flood (numbers in [performance.md](performance.md)). These 503s are excluded from `HighApiErrorRate`
+on purpose, so they page as this warning, not as "API failing".
+
+**Check**
+
+```sh
+docker compose logs --since 15m core-service | grep -E '"Login (failed|blocked)'
+```
+
+On the dashboard, the "Logins" chart shows a "busy (503 …)" line. Then ask: is this real traffic
+(a launch, a campaign, a job posted on a big site) or a script? Same pattern for login: many
+tries from few addresses also fires `PossiblePasswordGuessing`.
+
+**Fix**
+
+- Real traffic: give `core-service` more CPU, or raise `PASSWORD_HASHING_MAX_CONCURRENT` if the
+  machine has cores to spare (check the CPU panel first: raising it on a full CPU brings the
+  slowdown back). Run more `core-service` copies behind a load balancer for lasting growth.
+- A script creating accounts: block the source at the network level; a CAPTCHA on sign-up is the
+  usual next step.
+- Settings: `PASSWORD_HASHING_MAX_CONCURRENT` (0 = a quarter of the cores) and
+  `PASSWORD_HASHING_MAX_WAIT_MS` (100) on the `core-service` container.
 
 ## JavaHeapNearlyFull
 
@@ -219,4 +290,30 @@ restarting `core-service` releases its connections.
   docker run --rm -v "$PWD/monitoring:/m:ro" -w /m --entrypoint /bin/promtool prom/prometheus:v3.7.3 test rules alerts.test.yml
   ```
   Then run `docker compose restart prometheus`. CI runs the same tests on every pull request.
+- **Changing the database password:** Postgres stores the password *inside* the database. `POSTGRES_PASSWORD` in `.env` is only read when a new, empty database is created. To change it on an existing one:
+  1. Put the new value in `.env` as `POSTGRES_PASSWORD`.
+  2. Change it inside the database:
+     ```sh
+     docker exec -it ats-postgres psql -U ats_admin -d smart_ats_db -c "ALTER USER ats_admin WITH PASSWORD '<new password>';"
+     ```
+  3. Run `docker compose up -d`. The services restart with the new value.
+
+  Do not test a password from inside the Postgres container: connections from 127.0.0.1 there are trusted without one. Test from another container instead (`docker run --rm --network smart-ats-platform_ats-network -e PGPASSWORD=... postgres:17-alpine psql -h postgres -U ats_admin -d smart_ats_db -c "select 1"`).
+- **Changing the RabbitMQ password:** update `RABBITMQ_PASSWORD` in `.env`, then run `docker exec ats-rabbitmq rabbitmqctl change_password ats_admin '<new password>'` and `docker compose up -d`.
 - **Alerts are shown, not sent.** They appear at http://localhost:9090/alerts and as "Alerts firing" on the dashboard. Sending them by email or webhook is planned for Phase 6.
+
+### Upgrading the scoring queue to a quorum queue (Phase 4, once)
+
+`resume.parse.queue` used to be a classic queue. RabbitMQ cannot change a queue's type in place,
+and both services refuse to start consuming while the old one exists (`PRECONDITION_FAILED -
+inequivalent arg 'x-queue-type'`). On an existing installation, once:
+
+```sh
+docker compose stop core-service resume-engine
+docker compose exec rabbitmq rabbitmqctl list_queues name messages   # resume.parse.queue must show 0
+docker compose exec rabbitmq rabbitmqctl delete_queue resume.parse.queue --if-empty
+docker compose up -d --build core-service resume-engine              # they create the new queues
+```
+
+`--if-empty` refuses to delete a queue that still holds resumes. If it does, start the old
+versions again, let the worker empty the queue, and repeat. A fresh installation needs none of this.

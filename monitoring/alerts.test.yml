@@ -84,7 +84,7 @@ tests:
           - exp_labels: { severity: warning }
             exp_annotations:
               summary: "Unusually many failed logins"
-              description: "30 failed logins in the last 10 minutes."
+              description: "30 failed or blocked logins in the last 10 minutes."
               runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#possiblepasswordguessing
   - interval: 1m
     input_series:
@@ -94,6 +94,24 @@ tests:
       - eval_time: 15m
         alertname: PossiblePasswordGuessing
         exp_alerts: []
+
+  # An attack the rate limiter is already stopping: 1 real failure and 2 blocked tries a minute.
+  # Only counting "failure" (10) would stay quiet, so the alert must count "blocked" too (30).
+  - interval: 1m
+    input_series:
+      - series: 'ats_logins_total{outcome="failure"}'
+        values: "0+1x20"
+      - series: 'ats_logins_total{outcome="blocked"}'
+        values: "0+2x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PossiblePasswordGuessing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Unusually many failed logins"
+              description: "30 failed or blocked logins in the last 10 minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#possiblepasswordguessing
 
   # 10% of API requests fail with 500 for several minutes.
   - interval: 1m
@@ -110,6 +128,46 @@ tests:
             exp_annotations:
               summary: "More than 5% of API requests are failing"
               description: "10% of API requests returned a server error (5xx) over the last 5 minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#highapierrorrate
+
+  # A sign-up flood: 20% of requests are 503 from the bulkhead. That is load shedding, not a
+  # failing API: HighApiErrorRate stays quiet and PasswordHashingBusy names the real cause.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{uri="/api/jobs",status="200"}'
+        values: "0+80x20"
+      - series: 'http_server_requests_seconds_count{uri="/api/auth/register",status="503"}'
+        values: "0+20x20"
+      - series: 'ats_password_hashing_rejected_total'
+        values: "0+20x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HighApiErrorRate
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: PasswordHashingBusy
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Sign-ups/logins are being turned away as busy"
+              description: "200 sign-ups or logins got 503 busy in the last 10 minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#passwordhashingbusy
+
+  # A 503 anywhere else is still a real error and still pages.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{uri="/api/jobs",status="200"}'
+        values: "0+80x20"
+      - series: 'http_server_requests_seconds_count{uri="/api/applications",status="503"}'
+        values: "0+20x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HighApiErrorRate
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "More than 5% of API requests are failing"
+              description: "20% of API requests returned a server error (5xx) over the last 5 minutes."
               runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#highapierrorrate
 
   # Only 4xx (wrong password, not allowed): normal user mistakes, never an error alert.

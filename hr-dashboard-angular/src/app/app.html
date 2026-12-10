@@ -32,24 +32,31 @@
       </form>
 
       <hr />
-      <h2>My Open Jobs ({{ jobs().length }})</h2>
+      <h2>My Open Jobs ({{ jobPage().totalItems }})</h2>
       <ul class="job-list">
-        @for (job of jobs(); track job.id) {
+        @for (job of jobPage().items; track job.id) {
           <li [class.active]="job.id === selectedJobId()" (click)="selectJob(job.id)">
             <strong>{{ job.title }}</strong>
             <div class="skills-mini">{{ job.requiredSkills.join(', ') }}</div>
           </li>
         }
       </ul>
+      @if (jobPage().totalPages > 1) {
+        <nav class="pager" aria-label="My jobs pages">
+          <button type="button" (click)="loadJobs(jobPage().page - 1)" [disabled]="jobPage().page === 0">← Previous</button>
+          <span aria-live="polite">Page {{ jobPage().page + 1 }} of {{ jobPage().totalPages }}</span>
+          <button type="button" (click)="loadJobs(jobPage().page + 1)" [disabled]="jobPage().page >= jobPage().totalPages - 1">Next →</button>
+        </nav>
+      }
     </aside>
 
     <!-- Right Column: Ranked Candidates & Stage Controls -->
     <main class="panel">
       <div class="panel-header">
-        <h2>Ranked Candidates (Best Match First)</h2>
+        <h2>Ranked Candidates ({{ candidatePage().totalItems }}, best match first)</h2>
         @if (selectedJobId() !== null) {
           <div class="header-actions">
-            <button (click)="selectJob(selectedJobId()!)" class="btn-refresh">↻ Refresh</button>
+            <button (click)="showCandidatePage(candidatePage().page)" class="btn-refresh">↻ Refresh</button>
             <button (click)="closeJob(selectedJobId()!)" class="btn-reject">Close Job</button>
           </div>
         }
@@ -57,14 +64,15 @@
 
       @if (selectedJobId() === null) {
         <p class="empty">You have no open jobs yet. Post one on the left to start receiving applications.</p>
-      } @else if (candidates().length === 0) {
+      } @else if (candidatePage().items.length === 0) {
         <p class="empty">No applications yet for this job.</p>
       }
 
-      @for (app of candidates(); track app.id) {
+      @for (app of candidatePage().items; track app.id; let i = $index) {
         <div class="candidate-card">
           <div class="card-top">
             <div>
+              <span class="rank">#{{ rank(i) }}</span>
               <strong>{{ app.candidateName || ('Candidate #' + app.candidateId) }}</strong>
               @if (app.candidateEmail) {
                 <span class="file-name"> · {{ app.candidateEmail }}</span>
@@ -93,6 +101,9 @@
 
           <div class="tags">
             <span class="stage-pill">{{ app.stage }}</span>
+            @if (app.rejectionShownToCandidateAt; as shownAt) {
+              <span class="notice">{{ rejectionNotice(shownAt) }}</span>
+            }
             @for (skill of app.extractedSkills; track skill) {
               <span class="skill-pill">✓ {{ skill }}</span>
             }
@@ -114,6 +125,14 @@
             }
           </div>
         </div>
+      }
+
+      @if (candidatePage().totalPages > 1) {
+        <nav class="pager" aria-label="Candidate pages">
+          <button type="button" (click)="showCandidatePage(candidatePage().page - 1)" [disabled]="candidatePage().page === 0">← Previous</button>
+          <span aria-live="polite">Page {{ candidatePage().page + 1 }} of {{ candidatePage().totalPages }}</span>
+          <button type="button" (click)="showCandidatePage(candidatePage().page + 1)" [disabled]="candidatePage().page >= candidatePage().totalPages - 1">Next →</button>
+        </nav>
       }
     </main>
   </div>

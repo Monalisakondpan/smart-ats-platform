@@ -1,3 +1,5 @@
+import Pager from './Pager';
+
 // Friendly words for the candidate. "REJECTED" is the recruiter's word, not the candidate's.
 const STAGE_LABELS = {
   APPLIED: 'Applied',
@@ -7,16 +9,16 @@ const STAGE_LABELS = {
   REJECTED: 'Not selected',
 };
 
-/** The logged-in candidate's own applications (from GET /api/applications/mine). */
-export default function MyApplications({ applications }) {
+/** One page of the logged-in candidate's own applications (from GET /api/applications/mine). */
+export default function MyApplications({ applications, onPageChange }) {
   return (
     <section className="card">
-      <h2>My Applications ({applications.length})</h2>
-      {applications.length === 0 ? (
+      <h2>My Applications ({applications.totalItems})</h2>
+      {applications.items.length === 0 ? (
         <p className="muted">You have not applied to any job yet.</p>
       ) : (
         <ul className="my-apps">
-          {applications.map((app) => (
+          {applications.items.map((app) => (
             <li key={app.id} className="my-app">
               <div>
                 <strong>{app.jobTitle || `Job #${app.jobId}`}</strong>
@@ -32,6 +34,12 @@ export default function MyApplications({ applications }) {
           ))}
         </ul>
       )}
+      <Pager
+        page={applications.page}
+        totalPages={applications.totalPages}
+        onChange={onPageChange}
+        label="My applications pages"
+      />
     </section>
   );
 }

@@ -9,6 +9,7 @@ import com.smartats.core_service.security.AuthCookies;
 import com.smartats.core_service.security.AuthUser;
 import com.smartats.core_service.security.JwtService;
 import com.smartats.core_service.service.AuthService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -40,11 +41,14 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<UserResponse> login(@RequestBody LoginRequest request) {
+    public ResponseEntity<UserResponse> login(@RequestBody LoginRequest request, HttpServletRequest http) {
         if (request == null) {
             throw ApiException.badRequest("Request body is required.");
         }
-        User user = authService.login(request.email(), request.password());
+        // The address of the network connection, NOT the X-Forwarded-For header: anyone can fake
+        // that header and send a new "address" with every guess. Behind a real load balancer, set
+        // server.forward-headers-strategy so Spring takes it only from that trusted proxy.
+        User user = authService.login(request.email(), request.password(), http.getRemoteAddr());
         return loggedIn(HttpStatus.OK, user);
     }
 

@@ -3,6 +3,7 @@ package com.smartats.core_service.service;
 import com.smartats.core_service.config.RabbitMQConfig;
 import com.smartats.core_service.dto.ApplicationResponse;
 import com.smartats.core_service.dto.MyApplicationResponse;
+import com.smartats.core_service.dto.PageResponse;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Application;
 import com.smartats.core_service.model.Job;
@@ -19,6 +20,8 @@ import org.slf4j.MDC;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -28,6 +31,10 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -41,6 +48,12 @@ public class ApplicationService {
 
     private static final Logger log = LoggerFactory.getLogger(ApplicationService.class);
 
+    /** Best score first; on a tie, whoever applied first; then id, so the order is the same on every page. */
+    private static final Sort RANKING_ORDER =
+            Sort.by(Sort.Order.desc("matchScore"), Sort.Order.asc("appliedAt"), Sort.Order.asc("id"));
+    /** A candidate's own applications: newest first, id breaks ties. */
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Order.desc("appliedAt"), Sort.Order.desc("id"));
+
     private final ApplicationRepository applicationRepository;
     private final JobRepository jobRepository;
     private final UserRepository userRepository;
@@ -49,19 +62,27 @@ public class ApplicationService {
 
     // Shared folder so both Java and Python can read uploaded PDFs
     private final Path uploadDir;
+    private final Clock clock;
+    /** How long after a rejection the candidate starts to see it (see stageShownToCandidate). */
+    private final Duration rejectionNoticeDelay;
 
     public ApplicationService(ApplicationRepository applicationRepository,
                               JobRepository jobRepository,
                               UserRepository userRepository,
                               RabbitTemplate rabbitTemplate,
                               AtsMetrics metrics,
-                              @Value("${app.upload-dir}") String uploadDirPath) throws IOException {
+                              @Value("${app.upload-dir}") String uploadDirPath,
+                              Clock clock,
+                              @Value("${app.candidate.rejection-notice-delay:48h}") Duration rejectionNoticeDelay)
+            throws IOException {
         this.applicationRepository = applicationRepository;
         this.jobRepository = jobRepository;
         this.userRepository = userRepository;
         this.rabbitTemplate = rabbitTemplate;
         this.metrics = metrics;
         this.uploadDir = Paths.get(uploadDirPath).toAbsolutePath().normalize();
+        this.clock = clock;
+        this.rejectionNoticeDelay = rejectionNoticeDelay;
         Files.createDirectories(this.uploadDir);
     }
 
@@ -108,6 +129,7 @@ public class ApplicationService {
             app.setCandidateId(candidateId);
             app.setResumeFilePath(storedName);
             app.setStage("APPLIED");
+            app.setStageChangedAt(LocalDateTime.now(clock));
             saved = applicationRepository.save(app);
         } catch (RuntimeException e) {
             Files.deleteIfExists(targetPath);
@@ -149,6 +171,8 @@ public class ApplicationService {
 
         String target = StageRules.requireValidTransition(app.getStage(), nextStage);
         log.info("Application {} moved {} -> {}", app.getId(), app.getStage(), target);
+        app.setPreviousStage(app.getStage());
+        app.setStageChangedAt(LocalDateTime.now(clock));
         app.setStage(target);
         Application saved = applicationRepository.save(app);
         metrics.stageChanged(target);
@@ -158,12 +182,12 @@ public class ApplicationService {
     }
 
     /** A candidate's own applications, newest first. Only ever their own: the id comes from the login. */
-    public List<MyApplicationResponse> getMyApplications(AuthUser candidate) {
+    public PageResponse<MyApplicationResponse> getMyApplications(AuthUser candidate, int page, int size) {
         if (candidate == null || !candidate.isCandidate()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Only candidates have applications.");
         }
-        List<Application> applications =
-                applicationRepository.findByCandidateIdOrderByAppliedAtDesc(candidate.id());
+        Page<Application> applications = applicationRepository.findByCandidateId(
+                candidate.id(), Paging.of(page, size, NEWEST_FIRST));
 
         // Load all the jobs in ONE query instead of one query per application.
         Set<Integer> jobIds = applications.stream()
@@ -174,6 +198,7 @@ public class ApplicationService {
             jobsById.put(job.getId(), job);
         }
 
+        LocalDateTime now = LocalDateTime.now(clock);
         List<MyApplicationResponse> result = new ArrayList<>();
         for (Application app : applications) {
             Job job = jobsById.get(app.getJobId());
@@ -182,19 +207,20 @@ public class ApplicationService {
                     app.getJobId(),
                     job == null ? null : job.getTitle(),
                     job == null ? null : job.getStatus(),
-                    app.getStage(),
+                    stageShownToCandidate(app, now),
                     app.getAppliedAt()));
         }
-        return result;
+        return PageResponse.of(applications, result);
     }
 
     /** Only the recruiter who owns the job may see who applied. */
-    public List<ApplicationResponse> getRankedCandidatesForJob(Integer jobId, AuthUser recruiter) {
+    public PageResponse<ApplicationResponse> getRankedCandidatesForJob(Integer jobId, AuthUser recruiter,
+                                                                        int page, int size) {
         if (!ownsJob(jobId, recruiter)) {
             throw ApiException.notFound("Job not found.");
         }
-        List<Application> applications =
-                applicationRepository.findByJobIdOrderByMatchScoreDescAppliedAtAsc(jobId);
+        Page<Application> applications =
+                applicationRepository.findByJobId(jobId, Paging.of(page, size, RANKING_ORDER));
 
         Set<Integer> candidateIds = applications.stream()
                 .map(Application::getCandidateId)
@@ -208,7 +234,7 @@ public class ApplicationService {
         for (Application app : applications) {
             result.add(toResponse(app, usersById.get(app.getCandidateId())));
         }
-        return result;
+        return PageResponse.of(applications, result);
     }
 
     /**
@@ -268,7 +294,29 @@ public class ApplicationService {
         }
     }
 
-    private static ApplicationResponse toResponse(Application app, User candidate) {
+    /**
+     * The stage a CANDIDATE sees. Good news (interview, offer) shows at once. A rejection only shows
+     * rejectionNoticeDelay after the recruiter's decision, so it does not arrive minutes after
+     * applying; until then the candidate sees the stage before it. Worked out when they look, so no
+     * scheduled job is needed, and the recruiter's decision is saved (and visible to them) at once.
+     */
+    String stageShownToCandidate(Application app, LocalDateTime now) {
+        LocalDateTime shownFrom = rejectionShownFrom(app);
+        if (shownFrom == null || !now.isBefore(shownFrom)) {
+            return app.getStage();
+        }
+        return app.getPreviousStage() == null ? "APPLIED" : app.getPreviousStage();
+    }
+
+    /** When a rejection becomes visible to the candidate; null when the stage is not REJECTED. */
+    private LocalDateTime rejectionShownFrom(Application app) {
+        if (!"REJECTED".equals(app.getStage()) || app.getStageChangedAt() == null) {
+            return null;
+        }
+        return app.getStageChangedAt().plus(rejectionNoticeDelay);
+    }
+
+    private ApplicationResponse toResponse(Application app, User candidate) {
         List<String> skills = app.getExtractedSkills() == null
                 ? new ArrayList<>()
                 : new ArrayList<>(app.getExtractedSkills());
@@ -282,7 +330,12 @@ public class ApplicationService {
                 app.getParseStatus(),
                 app.getMatchScore(),
                 skills,
-                app.getAppliedAt()
+                app.getAppliedAt(),
+                toInstant(rejectionShownFrom(app))
         );
+    }
+
+    private Instant toInstant(LocalDateTime time) {
+        return time == null ? null : time.atZone(clock.getZone()).toInstant();
     }
 }

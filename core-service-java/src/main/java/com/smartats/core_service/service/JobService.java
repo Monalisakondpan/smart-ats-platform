@@ -1,10 +1,13 @@
 package com.smartats.core_service.service;
 
 import com.smartats.core_service.dto.CreateJobRequest;
+import com.smartats.core_service.dto.PageResponse;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.repository.JobRepository;
 import com.smartats.core_service.security.AuthUser;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -17,6 +20,8 @@ import java.util.Map;
 public class JobService {
 
     private static final int MAX_SKILLS = 30;
+    /** Newest job first; id breaks ties so no job shows on two pages. */
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
 
     private final JobRepository jobRepository;
 
@@ -24,14 +29,17 @@ public class JobService {
         this.jobRepository = jobRepository;
     }
 
-    /** Public job board: every open job. */
-    public List<Job> getOpenJobs() {
-        return jobRepository.findByStatus("OPEN");
+    /** Public job board: one page of open jobs, newest first. */
+    public PageResponse<Job> getOpenJobs(int page, int size) {
+        Page<Job> jobs = jobRepository.findByStatus("OPEN", Paging.of(page, size, NEWEST_FIRST));
+        return PageResponse.of(jobs, jobs.getContent());
     }
 
-    /** A recruiter's own open jobs. */
-    public List<Job> getMyOpenJobs(AuthUser recruiter) {
-        return jobRepository.findByRecruiterIdAndStatus(recruiter.id(), "OPEN");
+    /** One page of a recruiter's own open jobs, newest first. */
+    public PageResponse<Job> getMyOpenJobs(AuthUser recruiter, int page, int size) {
+        Page<Job> jobs = jobRepository.findByRecruiterIdAndStatus(recruiter.id(), "OPEN",
+                Paging.of(page, size, NEWEST_FIRST));
+        return PageResponse.of(jobs, jobs.getContent());
     }
 
     public Job createJob(CreateJobRequest request, AuthUser recruiter) {

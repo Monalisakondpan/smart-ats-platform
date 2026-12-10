@@ -21,8 +21,11 @@ groups:
           runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#servicedown
 
       - alert: HighApiErrorRate
+        # A 503 from login/sign-up is the password-hashing bulkhead turning extra work away on
+        # purpose; PasswordHashingBusy covers that, so it must not page anyone as "API failing".
         expr: |
-          (sum(rate(http_server_requests_seconds_count{status=~"5..",uri!~"/actuator.*"}[5m])) or vector(0))
+          (sum(rate(http_server_requests_seconds_count{status=~"5..",uri!~"/actuator.*"}[5m])
+              unless rate(http_server_requests_seconds_count{status="503",uri=~"/api/auth/.*"}[5m])) or vector(0))
             / sum(rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])) > 0.05
         for: 5m
         labels:
@@ -91,13 +94,26 @@ groups:
   - name: security
     rules:
       - alert: PossiblePasswordGuessing
-        expr: sum(increase(ats_logins_total{outcome="failure"}[10m])) > 20
+        # "blocked" counts too: once the rate limiter locks an account, the attacker's next tries
+        # are refused before the password check and stop counting as "failure".
+        expr: sum(increase(ats_logins_total{outcome=~"failure|blocked"}[10m])) > 20
         labels:
           severity: warning
         annotations:
           summary: "Unusually many failed logins"
-          description: "{{ $value | printf \"%.0f\" }} failed logins in the last 10 minutes."
+          description: "{{ $value | printf \"%.0f\" }} failed or blocked logins in the last 10 minutes."
           runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#possiblepasswordguessing
+
+      - alert: PasswordHashingBusy
+        # Sign-ups or logins are arriving faster than the bulkhead lets bcrypt run, so some get
+        # 503 "busy, try again". The rest of the API stays fast; real users just retry.
+        expr: sum(increase(ats_password_hashing_rejected_total[10m])) > 50
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sign-ups/logins are being turned away as busy"
+          description: "{{ $value | printf \"%.0f\" }} sign-ups or logins got 503 busy in the last 10 minutes."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#passwordhashingbusy
 
   - name: resources
     rules:

@@ -8,6 +8,19 @@ const RECRUITER = { id: 1, fullName: 'Priya Sharma', email: 'recruiter@smartats.
 const CANDIDATE = { id: 2, fullName: 'Rahul Verma', email: 'rahul@example.com', role: 'CANDIDATE' };
 const NOT_LOGGED_IN = { status: 401, statusText: 'Unauthorized' };
 
+/** One page in the API's shape. */
+function page<T>(items: T[], pageNo = 0, totalItems = items.length, size = 20) {
+  return { items, page: pageNo, size, totalItems, totalPages: Math.ceil(totalItems / size) };
+}
+const JOB = { id: 1, recruiterId: 1, title: 'Backend', description: 'd', requiredSkills: ['Java'], status: 'OPEN' };
+function candidate(id: number, name: string) {
+  return {
+    id, jobId: 1, candidateId: id, candidateName: name, candidateEmail: 'c@x.com',
+    stage: 'APPLIED', parseStatus: 'DONE', matchScore: 75, extractedSkills: ['Java'], appliedAt: '2026-11-29T10:00:00',
+    rejectionShownToCandidateAt: null as string | null,
+  };
+}
+
 describe('App', () => {
   let http: HttpTestingController;
 
@@ -59,25 +72,50 @@ describe('App', () => {
   it('a logged-in recruiter sees only their own jobs, with names and scores', async () => {
     const fixture = await render();
     http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
-    http.expectOne(`${API_BASE}/jobs/mine`).flush([
-      { id: 1, recruiterId: 1, title: 'Backend', description: 'd', requiredSkills: ['Java'], status: 'OPEN' },
-    ]);
-    http.expectOne(`${API_BASE}/applications/job/1`).flush([
-      {
-        id: 7, jobId: 1, candidateId: 2, candidateName: 'Rahul Verma', candidateEmail: 'r@x.com',
-        stage: 'APPLIED', parseStatus: 'DONE', matchScore: 75, extractedSkills: ['Java'], appliedAt: '2026-11-29T10:00:00',
-      },
-    ]);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([JOB], 0, 1, 10));
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([candidate(7, 'Rahul Verma')]));
     const text = await settle(fixture);
     expect(text).toContain('Priya Sharma');
     expect(text).toContain('Rahul Verma');
     expect(text).toContain('75% Match');
+    expect(text).not.toContain('Next →'); // everything fits on one page: no pager
+  });
+
+  it('tells the recruiter when a rejection reaches the candidate', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([JOB], 0, 1, 10));
+    const later = { ...candidate(7, 'Rahul Verma'), stage: 'REJECTED', rejectionShownToCandidateAt: '2099-01-01T00:00:00Z' };
+    const told = { ...candidate(8, 'Neha Gupta'), stage: 'REJECTED', rejectionShownToCandidateAt: '2020-01-01T00:00:00Z' };
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([later, told]));
+    const text = await settle(fixture);
+    expect(text).toContain('The candidate sees this from');
+    expect(text).toContain('The candidate has been told.');
+  });
+
+  it('pages through candidates and keeps the rank across pages', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([JOB], 0, 1, 10));
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([candidate(7, 'Rahul Verma')], 0, 25));
+    let text = await settle(fixture);
+    expect(text).toContain('Ranked Candidates (25, best match first)');
+    expect(text).toContain('Page 1 of 2');
+
+    const next = [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
+      .find((b) => b.textContent?.includes('Next'))!;
+    next.click();
+    http.expectOne(`${API_BASE}/applications/job/1?page=1&size=20`).flush(page([candidate(9, 'Neha Gupta')], 1, 25));
+    text = await settle(fixture);
+    expect(text).toContain('Page 2 of 2');
+    expect(text).toContain('#21'); // first on page 2 is 21st overall
+    expect(text).toContain('Neha Gupta');
   });
 
   it('goes back to the login form when the session expires', async () => {
     const fixture = await render();
     http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
-    http.expectOne(`${API_BASE}/jobs/mine`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
     const text = await settle(fixture);
     expect(text).toContain('Your session has ended');
     expect(text).toContain('Recruiter login');

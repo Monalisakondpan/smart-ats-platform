@@ -20,7 +20,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Only the code that runs. Tests stay out of the image (CI runs them).
-COPY main.py dsa_matcher.py ./
+COPY main.py dsa_matcher.py replay_failed.py ./
 
 # docker-compose mounts the SAME volume here as the Java service's /app/uploads (read-only for Python).
 # Created here too, owned by app: whichever container starts first, the volume gets the right owner.

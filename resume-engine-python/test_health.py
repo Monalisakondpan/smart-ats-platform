@@ -31,9 +31,9 @@ def broken_db():
 
 @pytest.fixture(autouse=True)
 def reset_consumer():
-    main.consumer_connected.clear()
+    main.connected_workers.clear()
     yield
-    main.consumer_connected.clear()
+    main.connected_workers.clear()
 
 
 def test_live_checks_nothing_else(monkeypatch):
@@ -45,15 +45,16 @@ def test_live_checks_nothing_else(monkeypatch):
 
 def test_ready_when_database_and_queue_work(monkeypatch):
     monkeypatch.setattr(main, "db_cursor", working_db)
-    main.consumer_connected.set()
+    main.connected_workers.add(1)
     response = client.get("/health/ready")
     assert response.status_code == 200
-    assert response.json() == {"status": "UP", "checks": {"database": "UP", "queue": "UP"}}
+    assert response.json() == {"status": "UP", "checks": {"database": "UP", "queue": "UP"},
+                               "workers": f"1/{main.SCORING_WORKERS}"}
 
 
 def test_not_ready_when_database_is_down(monkeypatch):
     monkeypatch.setattr(main, "db_cursor", broken_db)
-    main.consumer_connected.set()
+    main.connected_workers.add(1)
     response = client.get("/health/ready")
     assert response.status_code == 503
     assert response.json()["checks"] == {"database": "DOWN", "queue": "UP"}

@@ -74,6 +74,10 @@ class ApplicationFlowIT {
     @DynamicPropertySource
     static void uploadDir(DynamicPropertyRegistry registry) {
         registry.add("app.upload-dir", UPLOADS::toString);
+        // Every test logs in from the same address (this machine). Several fail logins on purpose,
+        // so the per-address limit is raised here to keep tests from blocking each other.
+        // The per-account limit stays at its real value (5); LoginRateLimiterTest covers both limits.
+        registry.add("app.auth.login.max-failures-per-address", () -> "1000");
     }
 
     @LocalServerPort
@@ -111,6 +115,29 @@ class ApplicationFlowIT {
                 "{\"email\":\"" + PRIYA + "\",\"password\":\"WrongPassword1\"}", null));
         assertThat(res.statusCode()).isEqualTo(401);
         assertThat(res.headers().firstValue("Set-Cookie")).isEmpty();
+    }
+
+    @Test
+    void repeatedWrongPasswordsLockThatAccountForAWhile() throws Exception {
+        String email = unique("guess") + "@example.com";
+        assertThat(register("Guess Target", email).statusCode()).isEqualTo(201);
+        String wrong = "{\"email\":\"" + email + "\",\"password\":\"WrongPassword1\"}";
+        String right = "{\"email\":\"" + email + "\",\"password\":\"" + SEED_PASSWORD + "\"}";
+
+        for (int i = 1; i <= 5; i++) {
+            assertThat(send(postJson("/api/auth/login", wrong, null)).statusCode()).as("attempt %d", i).isEqualTo(401);
+        }
+
+        HttpResponse<String> blocked = send(postJson("/api/auth/login", wrong, null));
+        assertThat(blocked.statusCode()).isEqualTo(429);
+        assertThat(blocked.headers().firstValue("Retry-After")).hasValueSatisfying(
+                seconds -> assertThat(Long.parseLong(seconds)).isBetween(1L, 15L * 60));
+        assertThat(blocked.body()).contains("Too many failed login attempts");
+
+        // The point of the lock: while it lasts, even the right password does not get in.
+        HttpResponse<String> rightButBlocked = send(postJson("/api/auth/login", right, null));
+        assertThat(rightButBlocked.statusCode()).isEqualTo(429);
+        assertThat(rightButBlocked.headers().firstValue("Set-Cookie")).isEmpty();
     }
 
     @Test
@@ -265,6 +292,84 @@ class ApplicationFlowIT {
         assertThat(mine.statusCode()).isEqualTo(200);
         assertThat(mine.body()).contains("\"id\":" + appId, "\"stage\":\"SCREENING\"",
                 "\"jobTitle\":\"Backend Software Engineer\"").doesNotContain("matchScore");
+    }
+
+    @Test
+    void aRejectionReachesTheCandidateOnlyAfterTheNoticeDelay() throws Exception {
+        Session candidate = newCandidate();
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int appId = idOf(candidate.apply(PRIYAS_JOB, PDF, Map.of()).body());
+
+        HttpResponse<String> rejected = priya.patch("/api/applications/" + appId + "/stage", "{\"stage\":\"REJECTED\"}");
+        assertThat(rejected.statusCode()).isEqualTo(200);
+        assertThat(rejected.body()).contains("\"stage\":\"REJECTED\"")
+                .containsPattern("\"rejectionShownToCandidateAt\":\"[0-9T:.-]+Z\""); // an exact moment, in UTC
+
+        // The default delay is 48 hours: the candidate still sees where they were before.
+        HttpResponse<String> mine = candidate.get("/api/applications/mine");
+        assertThat(mine.body()).contains("\"id\":" + appId, "\"stage\":\"APPLIED\"").doesNotContain("REJECTED");
+        assertThat(jdbc.queryForObject("SELECT previous_stage FROM applications WHERE id = ?", String.class, appId))
+                .isEqualTo("APPLIED");
+
+        // Two days later (moved back in the database, instead of waiting), it is shown.
+        jdbc.update("UPDATE applications SET stage_changed_at = stage_changed_at - INTERVAL '49 hours' WHERE id = ?", appId);
+        assertThat(candidate.get("/api/applications/mine").body()).contains("\"stage\":\"REJECTED\"");
+    }
+
+    @Test
+    void listsComeBackOnePageAtATimeNewestFirst() throws Exception {
+        Session recruiter = newRecruiter(); // a fresh recruiter, so the totals are exactly ours
+        int[] ids = new int[3];
+        for (int i = 0; i < 3; i++) {
+            HttpResponse<String> created = recruiter.post("/api/jobs",
+                    "{\"title\":\"Paging job " + i + "\",\"description\":\"x\",\"requiredSkills\":[\"Java\"]}");
+            assertThat(created.statusCode()).isEqualTo(201);
+            ids[i] = idOf(created.body());
+        }
+
+        HttpResponse<String> first = recruiter.get("/api/jobs/mine?page=0&size=2");
+        assertThat(first.statusCode()).isEqualTo(200);
+        assertThat(first.body()).contains("\"page\":0", "\"size\":2", "\"totalItems\":3", "\"totalPages\":2");
+        // Newest first: the last job created leads page 0, the first one created is alone on page 1.
+        assertThat(first.body().indexOf("\"id\":" + ids[2])).isGreaterThan(-1)
+                .isLessThan(first.body().indexOf("\"id\":" + ids[1]));
+        assertThat(first.body()).doesNotContain("\"id\":" + ids[0] + ",");
+
+        HttpResponse<String> second = recruiter.get("/api/jobs/mine?page=1&size=2");
+        assertThat(second.body()).contains("\"id\":" + ids[0] + ",", "\"page\":1")
+                .doesNotContain("\"id\":" + ids[1] + ",");
+
+        // Past the end: an empty page, not an error.
+        assertThat(recruiter.get("/api/jobs/mine?page=5&size=2").body()).contains("\"items\":[]");
+    }
+
+    @Test
+    void badPageParametersAre400WithAClearMessage() throws Exception {
+        HttpResponse<String> tooBig = send(get("/api/jobs?size=101", null));
+        assertThat(tooBig.statusCode()).isEqualTo(400);
+        assertThat(tooBig.body()).contains("size must be between 1 and 100");
+
+        assertThat(send(get("/api/jobs?page=-1", null)).statusCode()).isEqualTo(400);
+
+        HttpResponse<String> notANumber = send(get("/api/jobs?page=abc", null));
+        assertThat(notANumber.statusCode()).isEqualTo(400);
+        assertThat(notANumber.body()).isEqualTo("{\"error\":\"Invalid value for page.\"}");
+    }
+
+    @Test
+    void theScoringQueueHasExactlyTheSettingsThePythonWorkerDeclares() {
+        // The same arguments as QUEUE_ARGUMENTS in resume-engine-python/main.py. Declaring an existing
+        // queue with different settings is refused by RabbitMQ (PRECONDITION_FAILED), and then the
+        // worker could never connect. Re-declaring with equal settings is a harmless no-op.
+        Map<String, Object> pythonArguments = Map.of(
+                "x-queue-type", "quorum",
+                "x-delivery-limit", RabbitMQConfig.DELIVERY_LIMIT,
+                "x-dead-letter-exchange", "",
+                "x-dead-letter-routing-key", RabbitMQConfig.FAILED_QUEUE);
+        rabbit.execute(channel -> {
+            channel.queueDeclare(RabbitMQConfig.FAILED_QUEUE, true, false, false, null);
+            return channel.queueDeclare(RabbitMQConfig.RESUME_QUEUE, true, false, false, pythonArguments);
+        });
     }
 
     @Test

@@ -1,9 +1,11 @@
 package com.smartats.core_service.controller;
 
 import com.smartats.core_service.dto.CreateJobRequest;
+import com.smartats.core_service.dto.PageResponse;
 import com.smartats.core_service.model.Job;
 import com.smartats.core_service.security.AuthUser;
 import com.smartats.core_service.service.JobService;
+import com.smartats.core_service.service.Paging;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -13,9 +15,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -28,16 +30,19 @@ public class JobController {
         this.jobService = jobService;
     }
 
-    /** Public: every open job. */
+    /** Public: one page of open jobs, newest first. ?page=0&size=20 by default. */
     @GetMapping
-    public List<Job> getOpenJobs() {
-        return jobService.getOpenJobs();
+    public PageResponse<Job> getOpenJobs(@RequestParam(defaultValue = "0") int page,
+                                         @RequestParam(defaultValue = Paging.DEFAULT_SIZE) int size) {
+        return jobService.getOpenJobs(page, size);
     }
 
-    /** Recruiter: only my own open jobs. */
+    /** Recruiter: one page of my own open jobs. */
     @GetMapping("/mine")
-    public List<Job> getMyJobs(@AuthenticationPrincipal AuthUser recruiter) {
-        return jobService.getMyOpenJobs(recruiter);
+    public PageResponse<Job> getMyJobs(@AuthenticationPrincipal AuthUser recruiter,
+                                       @RequestParam(defaultValue = "0") int page,
+                                       @RequestParam(defaultValue = Paging.DEFAULT_SIZE) int size) {
+        return jobService.getMyOpenJobs(recruiter, page, size);
     }
 
     @PostMapping

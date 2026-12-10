@@ -48,6 +48,14 @@ public class Application {
     @Column(name = "applied_at", updatable = false)
     private LocalDateTime appliedAt = LocalDateTime.now();
 
+    /** The stage before the last change: the candidate keeps seeing it while a rejection waits. */
+    @Column(name = "previous_stage")
+    private String previousStage;
+
+    /** When the stage last changed. */
+    @Column(name = "stage_changed_at")
+    private LocalDateTime stageChangedAt;
+
     // Getters and Setters
     public Integer getId() { return id; }
     public void setId(Integer id) { this.id = id; }
@@ -63,6 +71,12 @@ public class Application {
 
     public String getStage() { return stage; }
     public void setStage(String stage) { this.stage = stage; }
+
+    public String getPreviousStage() { return previousStage; }
+    public void setPreviousStage(String previousStage) { this.previousStage = previousStage; }
+
+    public LocalDateTime getStageChangedAt() { return stageChangedAt; }
+    public void setStageChangedAt(LocalDateTime stageChangedAt) { this.stageChangedAt = stageChangedAt; }
 
     public String getParseStatus() { return parseStatus; }
     public void setParseStatus(String parseStatus) { this.parseStatus = parseStatus; }
