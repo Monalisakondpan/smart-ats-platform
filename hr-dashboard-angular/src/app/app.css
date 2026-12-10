@@ -65,6 +65,20 @@
   gap: 10px;
 }
 
+.job-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.hint-inline {
+  font-weight: 400;
+  color: #475569;
+}
+
 .job-form input,
 .job-form textarea {
   padding: 9px 11px;
@@ -97,11 +111,38 @@
 }
 
 .job-list li {
+  position: relative; /* the title button's click area covers the item */
   padding: 10px;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  cursor: pointer;
   transition: 0.15s;
+}
+
+.job-select {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.job-select::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+
+.job-select:focus-visible {
+  outline: none;
+}
+
+.job-select:focus-visible::after {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
 }
 
 .job-list li:hover {
@@ -115,7 +156,7 @@
 
 .skills-mini {
   font-size: 0.78rem;
-  color: #64748b;
+  color: #475569; /* 7:1 on the selected item's blue; #64748b was 4.4:1, under the 4.5:1 minimum */
   margin-top: 4px;
 }
 
@@ -205,7 +246,7 @@
 }
 
 .btn-offer {
-  background: #16a34a;
+  background: #15803d; /* 5:1 with white text; #16a34a was 3.3:1 */
   color: #fff;
   border: none;
   padding: 6px 12px;

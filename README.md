@@ -146,8 +146,9 @@ Sample resumes to upload are in [evals/resumes/](evals/resumes/); turn one into 
 |---|---|---|
 | Java | `cd core-service-java && ./mvnw verify` | Checkstyle, unit tests, integration tests against real Postgres and RabbitMQ (Testcontainers, needs Docker) |
 | Python | `cd resume-engine-python && pip install -r requirements-dev.txt && ruff check . ../evals && pytest` | Lint (incl. security rules), unit tests, replay of recorded AI answers |
-| Angular | `cd hr-dashboard-angular && npm ci && npm run lint && npx ng test --watch=false` | Lint and component tests |
-| React | `cd candidate-portal-react && npm ci && npm run lint && npm run build` | Lint and build |
+| Angular | `cd hr-dashboard-angular && npm ci && npm run lint && npx ng test --watch=false` | Lint, component tests, accessibility (axe) |
+| React | `cd candidate-portal-react && npm ci && npm run lint && npm test` | Lint, component tests, accessibility (axe) |
+| Accessibility audit | `cd tools/a11y-audit && npm install && npm run audit` | Both sites in a real browser: WCAG 2.1 AA, contrast, keyboard ([docs](docs/accessibility.md)) |
 | AI evals | `python evals/run_evals.py search` | Search accuracy against an answer key ([evals/](evals/README.md)) |
 | Alerts | see [docs/runbook.md](docs/runbook.md#maintenance-notes) | Unit tests for every alert rule |
 
@@ -176,6 +177,7 @@ docs/                    AI design, performance results, runbook
 | [docs/ai.md](docs/ai.md) | How each AI feature works, its guardrails, and what live testing changed |
 | [evals/RESULTS.md](evals/RESULTS.md) | How accurate the AI is, measured, and the decisions the numbers drove |
 | [docs/performance.md](docs/performance.md) | Load test results, the bottlenecks found and how they were fixed |
+| [docs/accessibility.md](docs/accessibility.md) | WCAG 2.1 AA: how it is checked, what the audit found and fixed, known gaps |
 | [docs/runbook.md](docs/runbook.md) | What each alert means, how to check it and how to fix it; maintenance tasks |
 
 ## Design decisions

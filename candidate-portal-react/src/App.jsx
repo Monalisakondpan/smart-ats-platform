@@ -256,6 +256,7 @@ function App() {
         )}
       </header>
 
+      <main>
       {statusMsg.text && (
         <div
           className={`banner ${statusMsg.type}`}
@@ -274,15 +275,25 @@ function App() {
           ) : (
             <div className="jobs-stack">
               {jobPage.items.map((job) => (
+                // The title is the real button (keyboard + screen readers); CSS stretches its
+                // click area over the whole card, so the mouse can still click anywhere on it.
                 <div
                   key={job.id}
                   className={`job-item ${selectedJob?.id === job.id ? 'selected' : ''}`}
-                  onClick={() => {
-                    setSelectedJob(job);
-                    setStatusMsg({ type: '', text: '' });
-                  }}
                 >
-                  <h3>{job.title}</h3>
+                  <h3>
+                    <button
+                      type="button"
+                      className="job-select"
+                      aria-pressed={selectedJob?.id === job.id}
+                      onClick={() => {
+                        setSelectedJob(job);
+                        setStatusMsg({ type: '', text: '' });
+                      }}
+                    >
+                      {job.title}
+                    </button>
+                  </h3>
                   <p className="job-desc">{job.description}</p>
                   <div className="skill-chips">
                     {job.requiredSkills?.map((skill) => (
@@ -306,6 +317,7 @@ function App() {
         {/* Right: login form, or apply form + my applications */}
         <div className="right-stack">{rightColumn}</div>
       </div>
+      </main>
     </div>
   );
 }

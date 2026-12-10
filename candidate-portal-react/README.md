@@ -16,7 +16,10 @@ npm run dev                            # http://localhost:5173, reloads on every
 
 ```sh
 npm run lint
+npm test        # component tests + accessibility checks (Vitest, jsdom, axe-core)
 npm run build
 ```
+
+Accessibility: see [docs/accessibility.md](../docs/accessibility.md).
 
 In Docker the built site is served by nginx (see `Dockerfile` and `nginx.conf`).

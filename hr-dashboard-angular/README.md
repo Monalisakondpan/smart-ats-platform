@@ -16,9 +16,11 @@ npx ng serve                       # http://localhost:4200, reloads on every cha
 
 ```sh
 npm run lint
-npx ng test --watch=false
+npx ng test --watch=false   # includes accessibility checks (axe-core), a11y.spec.ts
 npx ng build
 ```
+
+Accessibility: see [docs/accessibility.md](../docs/accessibility.md).
 
 ## Where things are
 

@@ -109,3 +109,10 @@ code {
   padding: 4px 8px;
   background: var(--code-bg);
 }
+
+/* Accessibility: every focusable element shows where the keyboard is. Component styles may
+   refine this, but nothing may remove it. */
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
