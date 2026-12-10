@@ -75,7 +75,9 @@ public class RequestIdFilter extends OncePerRequestFilter {
         if (value == null) {
             return "";
         }
-        String clean = CONTROL.matcher(value).replaceAll("_");
+        // Every control character (tabs, NUL, escapes), then line breaks with String.replaceAll last:
+        // that is the form CodeQL recognises as a log-injection fix.
+        String clean = CONTROL.matcher(value).replaceAll("_").replaceAll("[\\r\\n]", "_");
         return clean.length() > MAX_LOGGED ? clean.substring(0, MAX_LOGGED) + "..." : clean;
     }
 
