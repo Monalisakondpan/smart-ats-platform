@@ -84,7 +84,7 @@ tests:
           - exp_labels: { severity: warning }
             exp_annotations:
               summary: "Unusually many failed logins"
-              description: "30 failed logins in the last 10 minutes."
+              description: "30 failed or blocked logins in the last 10 minutes."
               runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#possiblepasswordguessing
   - interval: 1m
     input_series:
@@ -94,6 +94,24 @@ tests:
       - eval_time: 15m
         alertname: PossiblePasswordGuessing
         exp_alerts: []
+
+  # An attack the rate limiter is already stopping: 1 real failure and 2 blocked tries a minute.
+  # Only counting "failure" (10) would stay quiet, so the alert must count "blocked" too (30).
+  - interval: 1m
+    input_series:
+      - series: 'ats_logins_total{outcome="failure"}'
+        values: "0+1x20"
+      - series: 'ats_logins_total{outcome="blocked"}'
+        values: "0+2x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PossiblePasswordGuessing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Unusually many failed logins"
+              description: "30 failed or blocked logins in the last 10 minutes."
+              runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#possiblepasswordguessing
 
   # 10% of API requests fail with 500 for several minutes.
   - interval: 1m

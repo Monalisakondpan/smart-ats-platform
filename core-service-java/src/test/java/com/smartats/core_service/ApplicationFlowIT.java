@@ -74,6 +74,10 @@ class ApplicationFlowIT {
     @DynamicPropertySource
     static void uploadDir(DynamicPropertyRegistry registry) {
         registry.add("app.upload-dir", UPLOADS::toString);
+        // Every test logs in from the same address (this machine). Several fail logins on purpose,
+        // so the per-address limit is raised here to keep tests from blocking each other.
+        // The per-account limit stays at its real value (5); LoginRateLimiterTest covers both limits.
+        registry.add("app.auth.login.max-failures-per-address", () -> "1000");
     }
 
     @LocalServerPort
@@ -111,6 +115,29 @@ class ApplicationFlowIT {
                 "{\"email\":\"" + PRIYA + "\",\"password\":\"WrongPassword1\"}", null));
         assertThat(res.statusCode()).isEqualTo(401);
         assertThat(res.headers().firstValue("Set-Cookie")).isEmpty();
+    }
+
+    @Test
+    void repeatedWrongPasswordsLockThatAccountForAWhile() throws Exception {
+        String email = unique("guess") + "@example.com";
+        assertThat(register("Guess Target", email).statusCode()).isEqualTo(201);
+        String wrong = "{\"email\":\"" + email + "\",\"password\":\"WrongPassword1\"}";
+        String right = "{\"email\":\"" + email + "\",\"password\":\"" + SEED_PASSWORD + "\"}";
+
+        for (int i = 1; i <= 5; i++) {
+            assertThat(send(postJson("/api/auth/login", wrong, null)).statusCode()).as("attempt %d", i).isEqualTo(401);
+        }
+
+        HttpResponse<String> blocked = send(postJson("/api/auth/login", wrong, null));
+        assertThat(blocked.statusCode()).isEqualTo(429);
+        assertThat(blocked.headers().firstValue("Retry-After")).hasValueSatisfying(
+                seconds -> assertThat(Long.parseLong(seconds)).isBetween(1L, 15L * 60));
+        assertThat(blocked.body()).contains("Too many failed login attempts");
+
+        // The point of the lock: while it lasts, even the right password does not get in.
+        HttpResponse<String> rightButBlocked = send(postJson("/api/auth/login", right, null));
+        assertThat(rightButBlocked.statusCode()).isEqualTo(429);
+        assertThat(rightButBlocked.headers().firstValue("Set-Cookie")).isEmpty();
     }
 
     @Test

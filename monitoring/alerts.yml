@@ -91,12 +91,14 @@ groups:
   - name: security
     rules:
       - alert: PossiblePasswordGuessing
-        expr: sum(increase(ats_logins_total{outcome="failure"}[10m])) > 20
+        # "blocked" counts too: once the rate limiter locks an account, the attacker's next tries
+        # are refused before the password check and stop counting as "failure".
+        expr: sum(increase(ats_logins_total{outcome=~"failure|blocked"}[10m])) > 20
         labels:
           severity: warning
         annotations:
           summary: "Unusually many failed logins"
-          description: "{{ $value | printf \"%.0f\" }} failed logins in the last 10 minutes."
+          description: "{{ $value | printf \"%.0f\" }} failed or blocked logins in the last 10 minutes."
           runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#possiblepasswordguessing
 
   - name: resources

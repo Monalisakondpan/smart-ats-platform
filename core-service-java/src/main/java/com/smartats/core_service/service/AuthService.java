@@ -2,9 +2,11 @@ package com.smartats.core_service.service;
 
 import com.smartats.core_service.dto.RegisterRequest;
 import com.smartats.core_service.exception.ApiException;
+import com.smartats.core_service.exception.TooManyAttemptsException;
 import com.smartats.core_service.model.User;
 import com.smartats.core_service.observability.AtsMetrics;
 import com.smartats.core_service.repository.UserRepository;
+import com.smartats.core_service.security.LoginRateLimiter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -21,15 +23,18 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final AtsMetrics metrics;
+    private final LoginRateLimiter rateLimiter;
 
     // A real hash we compare against when the email does not exist,
     // so a wrong email and a wrong password take the same time (no clue for attackers).
     private final String dummyHash;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, AtsMetrics metrics) {
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, AtsMetrics metrics,
+                       LoginRateLimiter rateLimiter) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.metrics = metrics;
+        this.rateLimiter = rateLimiter;
         this.dummyHash = passwordEncoder.encode("not-a-real-password-for-timing-only");
     }
 
@@ -66,8 +71,21 @@ public class AuthService {
         return userRepository.save(user);
     }
 
-    public User login(String email, String password) {
+    /**
+     * @param clientAddress the caller's network address, for the rate limit (from the connection,
+     *                      never from a header the caller could fake)
+     */
+    public User login(String email, String password, String clientAddress) {
         String cleanEmail = email == null ? "" : email.trim();
+
+        // Checked FIRST: while blocked, even the right password is refused, so guessing is pointless.
+        long waitSeconds = rateLimiter.secondsUntilAllowed(cleanEmail, clientAddress);
+        if (waitSeconds > 0) {
+            log.warn("Login blocked by rate limit for {}s", waitSeconds);
+            metrics.loginBlocked();
+            throw new TooManyAttemptsException(waitSeconds);
+        }
+
         Optional<User> found = cleanEmail.isEmpty()
                 ? Optional.empty()
                 : userRepository.findByEmailIgnoreCase(cleanEmail);
@@ -81,10 +99,12 @@ public class AuthService {
             // A burst of these lines is the sign of password guessing.
             log.warn("Login failed");
             metrics.login(false);
+            rateLimiter.recordFailure(cleanEmail, clientAddress);
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid email or password.");
         }
         log.info("Login succeeded for user {}", found.get().getId());
         metrics.login(true);
+        rateLimiter.recordSuccess(cleanEmail, clientAddress);
         return found.get();
     }
 }

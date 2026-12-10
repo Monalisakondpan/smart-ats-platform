@@ -23,6 +23,7 @@ public class AtsMetrics {
     private final Counter queueFailures;
     private final Counter loginSuccesses;
     private final Counter loginFailures;
+    private final Counter loginsBlocked;
     private final MeterRegistry registry;
 
     public AtsMetrics(MeterRegistry registry) {
@@ -35,6 +36,7 @@ public class AtsMetrics {
                 .register(registry);
         this.loginSuccesses = login("success");
         this.loginFailures = login("failure");
+        this.loginsBlocked = login("blocked");
         // Create every stage counter at 0 now. A counter that first appears already at 1 has no
         // earlier value to compare with, so Prometheus' increase() would miss the first move.
         for (String stage : List.of("SCREENING", "INTERVIEW", "OFFER", "REJECTED")) {
@@ -53,6 +55,11 @@ public class AtsMetrics {
     /** A rising failure count with few successes is the sign of password guessing. */
     public void login(boolean succeeded) {
         (succeeded ? loginSuccesses : loginFailures).increment();
+    }
+
+    /** Refused by the rate limit before the password was even checked. */
+    public void loginBlocked() {
+        loginsBlocked.increment();
     }
 
     /** Stage names come from StageRules, a fixed set of five, so they are safe as a label. */

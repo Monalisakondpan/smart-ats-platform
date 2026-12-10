@@ -410,8 +410,8 @@
     {
       "type": "stat",
       "id": 7,
-      "title": "Failed logins (15 min)",
-      "description": "Wrong email or password in the last 15 minutes. A sudden jump is the sign of someone guessing passwords.",
+      "title": "Failed + blocked logins (15 min)",
+      "description": "Wrong email or password, plus attempts refused by the rate limiter, in the last 15 minutes. A sudden jump is the sign of someone guessing passwords.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -468,7 +468,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(ats_logins_total{outcome=\"failure\"}[15m])) or vector(0)",
+          "expr": "sum(increase(ats_logins_total{outcome=~\"failure|blocked\"}[15m])) or vector(0)",
           "instant": true
         }
       ]
@@ -712,7 +712,7 @@
       "type": "timeseries",
       "id": 14,
       "title": "Logins",
-      "description": "Successful and failed logins.",
+      "description": "Logins by outcome: success, failure (wrong email or password) and blocked (refused by the rate limiter).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

@@ -167,21 +167,33 @@ retry tool as above.
 
 ## PossiblePasswordGuessing
 
-**Means:** more than 20 failed logins in 10 minutes. That can be someone trying passwords, or
-one confused user, or a broken client that keeps retrying.
+**Means:** more than 20 failed or blocked logins in 10 minutes. That can be someone trying
+passwords, or one confused user, or a broken client that keeps retrying.
+
+**What already protects you:** the login rate limiter. After 5 wrong passwords for one account
+from one address, that pair is locked for 15 minutes; after 20 failures from one address, that
+address is locked for every account. Locked attempts get HTTP 429 with a `Retry-After` header,
+even with the right password, and show up as `outcome="blocked"`. So this alert usually means
+"an attack is happening and is being stopped", not "an attack is succeeding".
 
 **Check**
 
 ```sh
-docker compose logs --since 15m core-service | grep '"Login failed"'
+docker compose logs --since 15m core-service | grep -E '"Login (failed|blocked)'
 ```
 
 Look at the timing. Many attempts per second point to a script; a few per minute point to a person.
+On the dashboard, the "Logins" chart splits success, failure and blocked.
 
-**Fix:** if it is an attack, the immediate option is to block the source at the network level.
-Built-in login rate limiting is planned for Phase 4. Passwords are stored as bcrypt hashes, and
-login answers take the same time whether or not the email exists, so guessing is slow and leaks
-nothing.
+**Fix**
+
+- One real user locked out: it ends by itself after 15 minutes. Restarting `core-service` also
+  clears all locks (they live in memory), but only do that if the user cannot wait.
+- An attack that keeps going: block the source address at the network level.
+- Limits are set with `LOGIN_MAX_FAILURES_PER_ACCOUNT`, `LOGIN_MAX_FAILURES_PER_ADDRESS` and
+  `LOGIN_WINDOW_MINUTES` on the `core-service` container.
+- Known limit: locks are per container. With several `core-service` copies, each counts on its
+  own; a shared store (such as Redis) would be needed then.
 
 ## JavaHeapNearlyFull
 
