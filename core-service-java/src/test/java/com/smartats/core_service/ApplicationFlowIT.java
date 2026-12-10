@@ -16,7 +16,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -80,6 +82,13 @@ class ApplicationFlowIT {
     private static volatile boolean embeddingUp = true;
     private static final HttpServer EMBEDDINGS = startFakeEmbeddingService();
 
+    // A stand-in for the LLM provider (Groq): answers with the scripted replies in order and keeps
+    // every request it received, so a test can check exactly what was sent out.
+    private static final ConcurrentLinkedDeque<String[]> LLM_REPLIES = new ConcurrentLinkedDeque<>(); // {status, body}
+    private static final List<String> LLM_REQUESTS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final List<String> LLM_AUTH_HEADERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final HttpServer LLM = startFakeLlm();
+
     @DynamicPropertySource
     static void uploadDir(DynamicPropertyRegistry registry) {
         registry.add("app.upload-dir", UPLOADS::toString);
@@ -88,6 +97,8 @@ class ApplicationFlowIT {
         // The per-account limit stays at its real value (5); LoginRateLimiterTest covers both limits.
         registry.add("app.auth.login.max-failures-per-address", () -> "1000");
         registry.add("app.resume-engine.url", () -> "http://127.0.0.1:" + EMBEDDINGS.getAddress().getPort());
+        registry.add("app.llm.base-url", () -> "http://127.0.0.1:" + LLM.getAddress().getPort() + "/v1");
+        registry.add("app.llm.api-key", () -> "test-key");
     }
 
     @LocalServerPort
@@ -402,6 +413,98 @@ class ApplicationFlowIT {
 
         assertThat(priya.get("/api/search/resumes?q=x").statusCode()).isEqualTo(400);
         assertThat(newCandidate().get("/api/search/resumes?q=Kubernetes").statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void theAssistantReadsOnlyMyDataAndNeverSendsEmailAddressesToTheModel() throws Exception {
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int applicant = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        LLM_REQUESTS.clear();
+
+        // The model asks for Priya's ranked candidates, then answers.
+        LLM_REPLIES.add(toolCall("call_1", "get_ranked_candidates", "{\\\"job_id\\\":" + PRIYAS_JOB + "}"));
+        LLM_REPLIES.add(finalAnswer("The newest applicant is #" + applicant + "."));
+        HttpResponse<String> res = priya.post("/api/assistant/ask", "{\"question\":\"Who applied to my job?\"}");
+
+        assertThat(res.statusCode()).isEqualTo(200);
+        assertThat(res.body()).contains("The newest applicant is #" + applicant,
+                "\"tool\":\"get_ranked_candidates\"", "\"ok\":true", "\"model\":\"openai/gpt-oss-20b\"");
+        assertThat(LLM_REQUESTS).hasSize(2);
+        assertThat(LLM_REQUESTS.get(1)).contains("\"role\":\"tool\"", "\"tool_call_id\":\"call_1\"",
+                "\\\"application_id\\\":" + applicant); // escaped: the tool result is a JSON string inside JSON
+        // Names and scores go to the model; email addresses never do (not Priya's, not the candidates').
+        assertThat(String.join("\n", LLM_REQUESTS)).doesNotContain("@example.com", "@smartats.com");
+        assertThat(LLM_AUTH_HEADERS).allMatch("Bearer test-key"::equals);
+        assertThat(LLM_REQUESTS.get(0)).contains("\"reasoning_effort\":\"low\"", "\"temperature\":0.0");
+
+        // Another recruiter's assistant cannot read Priya's job: the tool reports "not found".
+        Session other = newRecruiter();
+        LLM_REPLIES.add(toolCall("call_2", "get_ranked_candidates", "{\\\"job_id\\\":" + PRIYAS_JOB + "}"));
+        LLM_REPLIES.add(finalAnswer("I could not find that job."));
+        assertThat(other.post("/api/assistant/ask", "{\"question\":\"Show job candidates\"}").body())
+                .contains("\"ok\":false", "\"note\":\"not found\"")
+                .doesNotContain("\"application_id\":" + applicant);
+        assertThat(LLM_REQUESTS.get(LLM_REQUESTS.size() - 1)).contains("not found")
+                .doesNotContain("\\\"application_id\\\":" + applicant);
+
+        // A malformed tool call from the model (provider says tool_use_failed) is retried once, warmer.
+        int before = LLM_REQUESTS.size();
+        LLM_REPLIES.add(new String[] {"400", "{\"error\":{\"code\":\"tool_use_failed\",\"message\":\"x\"}}"});
+        LLM_REPLIES.add(finalAnswer("Second try worked."));
+        assertThat(priya.post("/api/assistant/ask", "{\"question\":\"Anything new?\"}").body())
+                .contains("Second try worked.");
+        assertThat(LLM_REQUESTS.subList(before, LLM_REQUESTS.size())).hasSize(2);
+        assertThat(LLM_REQUESTS.get(before + 1)).contains("\"temperature\":0.4");
+
+        // The provider's rate limit becomes "busy, try again" with its Retry-After, not an error page.
+        LLM_REPLIES.add(new String[] {"429", "{\"error\":{\"message\":\"rate limited\"}}"});
+        HttpResponse<String> busy = priya.post("/api/assistant/ask", "{\"question\":\"Who applied?\"}");
+        assertThat(busy.statusCode()).isEqualTo(503);
+        assertThat(busy.headers().firstValue("Retry-After")).contains("7");
+
+        // Candidates and anonymous visitors cannot use it.
+        assertThat(newCandidate().post("/api/assistant/ask", "{\"question\":\"Who else applied?\"}")
+                .statusCode()).isEqualTo(403);
+        assertThat(send(postJson("/api/assistant/ask", "{\"question\":\"hello there\"}", null)).statusCode())
+                .isEqualTo(401);
+    }
+
+    private static String[] toolCall(String id, String tool, String argumentsJson) {
+        return new String[] {"200", "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\","
+                + "\"content\":null,\"tool_calls\":[{\"id\":\"" + id + "\",\"type\":\"function\",\"function\":"
+                + "{\"name\":\"" + tool + "\",\"arguments\":\"" + argumentsJson + "\"}}]}}],"
+                + "\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":5}}"};
+    }
+
+    private static String[] finalAnswer(String text) {
+        return new String[] {"200", "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\","
+                + "\"content\":\"" + text + "\"}}],\"usage\":{\"prompt_tokens\":80,\"completion_tokens\":10}}"};
+    }
+
+    private static HttpServer startFakeLlm() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/v1/chat/completions", exchange -> {
+                LLM_REQUESTS.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                LLM_AUTH_HEADERS.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                String[] reply = LLM_REPLIES.pollFirst();
+                if (reply == null) {
+                    reply = finalAnswer("No scripted reply.");
+                }
+                byte[] body = reply[1].getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                if ("429".equals(reply[0])) {
+                    exchange.getResponseHeaders().add("Retry-After", "7");
+                }
+                exchange.sendResponseHeaders(Integer.parseInt(reply[0]), body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void addPassage(int applicationId, String text, int hotDimension) {

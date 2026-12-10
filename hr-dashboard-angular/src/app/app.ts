@@ -5,6 +5,7 @@ import { API_BASE, Page, User, emptyPage, errorMessage } from './api';
 import { Login } from './login';
 import { AiAnalysisPanel } from './ai-analysis';
 import { ResumeSearch } from './resume-search';
+import { Assistant } from './assistant';
 
 export interface Job {
   id: number;
@@ -42,7 +43,7 @@ const CANDIDATES_PER_PAGE = 20;
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, Login, AiAnalysisPanel, ResumeSearch],
+  imports: [FormsModule, Login, AiAnalysisPanel, ResumeSearch, Assistant],
   templateUrl: './app.html',
   styleUrl: './app.css'
 })

@@ -7,6 +7,7 @@ How the AI layer works, what it may and may not do, and how well it does it. The
 |---|---|---|
 | Resume analysis (skills with evidence) | Language model via an OpenAI-compatible API (Groq by default) | Yes, contact details removed first |
 | Resume search (meaning + words) | Local embedding model inside `resume-engine` + Postgres | No |
+| Assistant (questions in plain English) | `core-service` calls the language model with read-only tools | Tool results only: names, scores, stages, short resume passages; never email addresses |
 
 Everything AI is optional. Without `LLM_API_KEY` there is no analysis; if the embedding model is
 unavailable, search uses exact words only. Keyword scoring and the hiring flow never depend on AI.
@@ -88,3 +89,49 @@ queue; the indexer replaces their passages.
 INSERT INTO search_index_queue (application_id)
 SELECT id FROM applications WHERE parse_status = 'DONE' ON CONFLICT DO NOTHING;
 ```
+
+## 3. Assistant (agent with read-only tools)
+
+A recruiter asks a question in plain English (`POST /api/assistant/ask`, panel "Ask the assistant"
+in the dashboard). The model answers by calling tools; the loop that runs them is ours.
+
+**The tools** (all read-only, all run as the logged-in recruiter, so the same ownership rules
+apply as everywhere else):
+
+| Tool | Reads |
+|---|---|
+| `list_my_jobs` | The recruiter's open jobs |
+| `get_ranked_candidates` | One job's candidates by keyword score (top 5 unless asked) |
+| `get_ai_analysis` | One application's AI analysis (skills with evidence) |
+| `search_resumes` | Resume search (section 2) |
+
+**Guardrails**
+
+- **It cannot change anything.** There is no tool that writes. Asked to "move Farhan to interview
+  and reject everyone without Java", it says the recruiter must do that in the dashboard; checked
+  live, no stage changed.
+- **Only the recruiter's own data.** Another recruiter's job comes back as "not found"
+  (integration test with a fake model server).
+- **No email addresses reach the model.** Tool results leave them out; the integration test
+  checks every request sent to the model, and a deliberate leak made the tests fail.
+- **Bounded:** at most 6 model turns and 12 tool calls per question; at most 10 questions per
+  recruiter per 5 minutes (429 after that). Questions are 3 to 500 characters.
+- **Resume text is data:** the system prompt says to ignore instructions inside tool results.
+- **Transparent:** the answer lists every tool it used, with arguments and result, and is
+  labelled as AI that can be wrong.
+- **Failures are explicit:** no key → 503 "not set up"; provider rate limit → 503 with
+  `Retry-After`; anything else → 503 "unavailable". The rest of the app is unaffected.
+
+**What measuring it live changed** (Groq free tier, `openai/gpt-oss-20b`):
+
+| Problem seen | Cause | Fix |
+|---|---|---|
+| One question used 9,204 tokens; the next two got 429 | The free tier allows 8,000 tokens per minute, and every turn re-sends all earlier tool results | Tool results capped at 3,000 characters, top 5 candidates by default, `reasoning_effort: low`. Now about 1,600 to 4,400 tokens per question |
+| With less reasoning, it answered "nobody knows Kubernetes" without searching | The model skipped tools | The system prompt now says which tool fits which kind of question, and never to call something missing without looking it up |
+| It claimed a candidate had no AI analysis without checking | Same | Same rule |
+| HTTP 400 `tool_use_failed` in about 1 of 3 questions | The model wrote a tool call the provider could not parse | Up to two retries at temperature 0.4 and 0.7 (at 0 the same broken output repeats) |
+| Answers in Markdown (`**bold**`) showed raw asterisks | Model habit | Plain text only, in the system prompt |
+
+**Metrics:** `ats_assistant_questions_total{outcome}`, `ats_assistant_tool_calls_total{tool,ok}`,
+`ats_assistant_tokens_total`. Logs record counts only (tool calls, tokens), never the question or
+the answer, which can contain candidate names.
