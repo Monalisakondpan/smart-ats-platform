@@ -45,11 +45,23 @@ def test_live_checks_nothing_else(monkeypatch):
 
 def test_ready_when_database_and_queue_work(monkeypatch):
     monkeypatch.setattr(main, "db_cursor", working_db)
+    monkeypatch.setattr(main, "AI_ENABLED", False)
     main.connected_workers.add(1)
     response = client.get("/health/ready")
     assert response.status_code == 200
     assert response.json() == {"status": "UP", "checks": {"database": "UP", "queue": "UP"},
-                               "workers": f"1/{main.SCORING_WORKERS}"}
+                               "workers": f"1/{main.SCORING_WORKERS}", "ai": "off"}
+
+
+def test_ai_is_reported_but_never_decides_readiness(monkeypatch):
+    # AI is optional: with it on (even if the model service were down) the scorer is still ready.
+    monkeypatch.setattr(main, "db_cursor", working_db)
+    monkeypatch.setattr(main, "AI_ENABLED", True)
+    main.connected_workers.add(1)
+    response = client.get("/health/ready")
+    assert response.status_code == 200
+    assert response.json()["ai"] == "on"
+    assert "ai" not in response.json()["checks"]
 
 
 def test_not_ready_when_database_is_down(monkeypatch):
