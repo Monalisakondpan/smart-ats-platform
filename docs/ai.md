@@ -165,7 +165,7 @@ candidate, the move (for example SCREENING → INTERVIEW), the AI's reason and t
 - **A decision is made once.** Two clicks at the same moment: the `UPDATE ... WHERE status =
   'PENDING'` lets only one through, the other gets 409.
 - **Everything is on record** in `ai_suggestions`: what was proposed, why, by which model, at whose
-  question, who decided what, and when. Rows are never deleted.
+  question, who decided what, and when. Rows are kept until the candidate deletes their account.
 
 **Metric:** `ats_ai_suggestions_total{event}` with created, approved, declined and outdated. The
 share of suggestions recruiters approve is a simple, honest measure of how useful the AI's

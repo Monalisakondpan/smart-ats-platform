@@ -93,5 +93,6 @@ then delivers due rows every 5 seconds.
 At-least-once means a crash between "sent" and "marked sent" can send a message twice; the event id
 lets webhook receivers ignore the repeat.
 
-**Known gap:** delivered rows keep the email payload (candidate name and address). Deleting SENT rows
-after a retention period is part of the privacy work.
+Delivered and failed rows keep the email payload (candidate name and address), so a nightly job
+deletes them 30 days after they finish (`NOTIFY_RETENTION`, see [privacy.md](privacy.md)). Why an
+outbox at all: [ADR 0001](adr/0001-transactional-outbox.md).
