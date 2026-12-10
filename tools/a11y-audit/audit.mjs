@@ -68,7 +68,7 @@ try {
   await audit(page, 'Portal: sign-up form');
   await page.getByRole('button', { name: 'Log in' }).last().click();
   await page.getByLabel('Email').fill(CANDIDATE[0]);
-  await page.getByLabel('Password').fill(CANDIDATE[1]);
+  await page.getByLabel('Password', { exact: true }).fill(CANDIDATE[1]);
   await page.getByRole('button', { name: 'Log in' }).first().click();
   await page.waitForLoadState('networkidle');
   await audit(page, 'Portal: candidate logged in');
@@ -81,7 +81,7 @@ try {
   await page.goto(DASHBOARD, { waitUntil: 'networkidle' });
   await audit(page, 'Dashboard: login page');
   await page.getByLabel('Email').fill(RECRUITER[0]);
-  await page.getByLabel('Password').fill(RECRUITER[1]);
+  await page.getByLabel('Password', { exact: true }).fill(RECRUITER[1]);
   await page.getByRole('button', { name: 'Log in' }).click();
   await page.waitForLoadState('networkidle');
   await page.waitForTimeout(1500);

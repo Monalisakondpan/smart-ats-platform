@@ -4,8 +4,8 @@
   box-sizing: border-box;
   padding: 24px;
   text-align: left;
-  background: #f1f5f9;
-  color: #334155;
+  background: #1a1a1a;
+  color: #e5e5e5;
   font-size: 16px;
   letter-spacing: normal;
 }
@@ -13,7 +13,7 @@
 .portal-container h1,
 .portal-container h2,
 .portal-container h3 {
-  color: #0f172a;
+  color: #ffffff;
   letter-spacing: normal;
   margin: 0;
 }
@@ -25,16 +25,16 @@
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
-  background: #0f172a;
+  background: #000000;
   border-radius: 14px;
   padding: 24px 28px;
   margin-bottom: 20px;
 }
 .portal-header h1 { color: #ffffff; font-size: 26px; margin-bottom: 6px; }
-.portal-header p { margin: 0; color: #94a3b8; font-size: 15px; }
+.portal-header p { margin: 0; color: #bfbfbf; font-size: 15px; }
 .portal-badge {
-  background: #2563eb;
-  color: #ffffff;
+  background: #ff8c00;
+  color: #000000;
   padding: 6px 14px;
   border-radius: 999px;
   font-size: 14px;
@@ -49,8 +49,8 @@
   margin-bottom: 20px;
   font-weight: 500;
 }
-.banner.error { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
-.banner.success { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+.banner.error { background: #3a0d0d; color: #f87171; border: 1px solid #7f1d1d; }
+.banner.success { background: #0f2e1a; color: #4ade80; border: 1px solid #14532d; }
 
 /* ---------- layout ---------- */
 .portal-grid {
@@ -64,13 +64,13 @@
 }
 
 .card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: #111111;
+  border: 1px solid #333333;
   border-radius: 14px;
   padding: 22px;
 }
 .card h2 { font-size: 20px; margin-bottom: 16px; }
-.muted { color: #64748b; }
+.muted { color: #bfbfbf; }
 
 /* ---------- jobs list ---------- */
 .jobs-stack { display: flex; flex-direction: column; gap: 12px; }
@@ -81,8 +81,8 @@
   padding: 14px 16px;
   transition: border-color 0.15s, background 0.15s;
 }
-.job-item:hover { border-color: #93c5fd; }
-.job-item:focus-within { border-color: #2563eb; }
+.job-item:hover { border-color: #ffb366; }
+.job-item:focus-within { border-color: #ff8c00; }
 .job-select {
   background: none;
   border: 0;
@@ -94,14 +94,14 @@
 }
 .job-select::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
 .job-select:focus-visible { outline: none; }
-.job-select:focus-visible::after { outline: 3px solid #2563eb; outline-offset: 2px; }
-.job-item.selected { border-color: #2563eb; background: #eff6ff; }
+.job-select:focus-visible::after { outline: 3px solid #ff8c00; outline-offset: 2px; }
+.job-item.selected { border-color: #ff8c00; background: #1f1300; }
 .job-item h3 { font-size: 17px; margin-bottom: 6px; }
-.job-desc { margin: 0 0 10px; color: #475569; font-size: 15px; }
+.job-desc { margin: 0 0 10px; color: #d4d4d4; font-size: 15px; }
 .skill-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
-  background: #e0e7ff;
-  color: #3730a3;
+  background: #2a1a00;
+  color: #ff8c00;
   padding: 3px 10px;
   border-radius: 999px;
   font-size: 13px;
@@ -111,9 +111,9 @@
 /* ---------- apply form ---------- */
 .apply-form { display: flex; flex-direction: column; gap: 16px; }
 .selected-banner {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e3a8a;
+  background: #1f1300;
+  border: 1px solid #7a4300;
+  color: #ff8c00;
   padding: 10px 14px;
   border-radius: 10px;
 }
@@ -122,22 +122,22 @@
   flex-direction: column;
   gap: 6px;
   font-weight: 600;
-  color: #0f172a;
+  color: #ffffff;
   font-size: 15px;
 }
 .apply-form input {
   padding: 10px 12px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #404040;
   border-radius: 8px;
   font-size: 15px;
   font-weight: 400;
-  background: #ffffff;
-  color: #0f172a;
-}
-.apply-form input:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
-.submit-btn {
-  background: #2563eb;
+  background: #111111;
   color: #ffffff;
+}
+.apply-form input:focus-visible { outline: 2px solid #ff8c00; outline-offset: 1px; }
+.submit-btn {
+  background: #ff8c00;
+  color: #000000;
   border: none;
   border-radius: 10px;
   padding: 12px 16px;
@@ -145,37 +145,37 @@
   font-weight: 600;
   cursor: pointer;
 }
-.submit-btn:hover:not(:disabled) { background: #1d4ed8; }
+.submit-btn:hover:not(:disabled) { background: #e07b00; }
 .submit-btn:focus-visible { outline: 2px solid #1e3a8a; outline-offset: 2px; }
-.submit-btn:disabled { background: #94a3b8; cursor: not-allowed; }
+.submit-btn:disabled { background: #404040; cursor: not-allowed; }
 
 /* ---------- login / account ---------- */
 .right-stack { display: flex; flex-direction: column; gap: 20px; }
-.hint { font-weight: 400; font-size: 13px; color: #64748b; }
-.switch-mode { margin-top: 16px; color: #475569; font-size: 15px; }
+.hint { font-weight: 400; font-size: 13px; color: #bfbfbf; }
+.switch-mode { margin-top: 16px; color: #d4d4d4; font-size: 15px; }
 .link-btn {
   background: none;
   border: none;
   padding: 0;
-  color: #2563eb;
+  color: #ff8c00;
   font: inherit;
   font-weight: 600;
   text-decoration: underline;
   cursor: pointer;
 }
-.link-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.link-btn:focus-visible { outline: 2px solid #ff8c00; outline-offset: 2px; }
 .user-box { display: flex; align-items: center; gap: 10px; }
 .logout-btn {
   background: transparent;
   color: #e2e8f0;
-  border: 1px solid #475569;
+  border: 1px solid #4d4d4d;
   border-radius: 999px;
   padding: 6px 14px;
   font-size: 14px;
   cursor: pointer;
 }
-.logout-btn:hover { background: #1e293b; }
-.logout-btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+.logout-btn:hover { background: #1a1a1a; }
+.logout-btn:focus-visible { outline: 2px solid #ffb366; outline-offset: 2px; }
 
 /* ---------- my applications ---------- */
 .my-apps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -184,7 +184,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #333333;
   border-radius: 10px;
   padding: 12px 14px;
 }
@@ -195,13 +195,13 @@
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
-  background: #e2e8f0;
-  color: #334155;
+  background: #262626;
+  color: #e5e5e5;
 }
-.stage-screening { background: #fef9c3; color: #854d0e; }
-.stage-interview { background: #dbeafe; color: #1e40af; }
-.stage-offer { background: #dcfce7; color: #166534; }
-.stage-rejected { background: #f1f5f9; color: #64748b; }
+.stage-screening { background: #332600; color: #fcd34d; }
+.stage-interview { background: #2a1a00; color: #ff8c00; }
+.stage-offer { background: #0f2e1a; color: #4ade80; }
+.stage-rejected { background: #1a1a1a; color: #bfbfbf; }
 /* ---------- Previous / Next under long lists ---------- */
 .pager {
   display: flex;
@@ -210,23 +210,23 @@
   gap: 12px;
   margin-top: 16px;
   font-size: 14px;
-  color: #475569;
+  color: #d4d4d4;
 }
 .pager button {
-  background: #fff;
-  color: #1e293b;
-  border: 1px solid #cbd5e1;
+  background: #111111;
+  color: #ffffff;
+  border: 1px solid #404040;
   border-radius: 8px;
   padding: 6px 12px;
   font-size: 14px;
   cursor: pointer;
 }
-.pager button:hover:not(:disabled) { background: #f1f5f9; }
-.pager button:disabled { color: #94a3b8; cursor: not-allowed; }
-.pager button:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.pager button:hover:not(:disabled) { background: #1a1a1a; }
+.pager button:disabled { color: #bfbfbf; cursor: not-allowed; }
+.pager button:focus-visible { outline: 2px solid #ff8c00; outline-offset: 2px; }
 
 /* ---------- delete my account ---------- */
-.danger-zone { border: 1px solid #fecaca; }
+.danger-zone { border: 1px solid #7f1d1d; }
 .danger-zone p { margin-bottom: 12px; }
 .danger-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .danger-btn {
