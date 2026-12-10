@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import axe from 'axe-core';
+import App from './App';
+
+/**
+ * Candidate portal tests, against a fake server (fetch is replaced).
+ * Accessibility: axe-core checks WCAG 2.1 A/AA + best practices on the rendered page. jsdom cannot
+ * compute colours, so contrast is checked in a real browser instead (docs/accessibility.md).
+ */
+const CANDIDATE = { id: 2, fullName: 'Anika Rao', email: 'anika@example.com', role: 'CANDIDATE' };
+const page = (items) => ({ items, page: 0, size: 10, totalItems: items.length, totalPages: items.length ? 1 : 0 });
+const job = (id, title) => ({ id, title, description: `${title} role`, requiredSkills: ['Java', 'Docker'], status: 'OPEN' });
+const JOBS = page([job(1, 'Backend Engineer'), job(2, 'Frontend Engineer')]);
+
+/** A fake server: path -> [status, body]. Records every request. */
+function fakeServer(routes) {
+  const calls = [];
+  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+    const path = url.replace(/^.*\/api/, '');
+    calls.push({ path, method: options.method || 'GET', headers: options.headers || {} });
+    const [status, body] = routes[path] ?? [404, { error: 'not found' }];
+    return { ok: status < 400, status, json: async () => body };
+  }));
+  return calls;
+}
+
+async function axeViolations() {
+  const result = await axe.run(document, {
+    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] },
+    rules: { 'color-contrast': { enabled: false } }, // needs a real browser
+  });
+  return result.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`);
+}
+
+// The same document setup as index.html (the real page has both; jsdom starts without them).
+beforeEach(() => {
+  document.documentElement.lang = 'en';
+  document.title = 'Smart ATS — Candidate Career Portal';
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const loggedOut = { '/auth/me': [401, { error: 'Please log in.' }], '/jobs?page=0&size=10': [200, JOBS] };
+const loggedIn = {
+  '/auth/me': [200, CANDIDATE],
+  '/jobs?page=0&size=10': [200, JOBS],
+  '/applications/mine?page=0&size=10': [200, page([])],
+};
+
+describe('Candidate portal', () => {
+  it('shows the open jobs and the login form to a visitor', async () => {
+    fakeServer(loggedOut);
+    render(<App />);
+    expect(await screen.findByRole('button', { name: 'Backend Engineer' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Log in to apply' })).toBeTruthy();
+  });
+
+  it('the logged-out page breaks no axe rule, and has one main landmark', async () => {
+    fakeServer(loggedOut);
+    render(<App />);
+    await screen.findByRole('button', { name: 'Backend Engineer' });
+    expect(document.querySelectorAll('main')).toHaveLength(1);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('the sign-up form breaks no axe rule, and every field has a label', async () => {
+    fakeServer(loggedOut);
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Create an account' }));
+    expect(screen.getByLabelText('Full name')).toBeTruthy();
+    expect(screen.getByLabelText('Email')).toBeTruthy();
+    const password = screen.getByLabelText('Password'); // the name is just "Password"...
+    expect(document.getElementById(password.getAttribute('aria-describedby')).textContent)
+      .toBe('At least 10 characters.'); // ...and the rule is its description
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('a job can be chosen with the keyboard alone (Tab, then Enter)', async () => {
+    fakeServer(loggedIn);
+    render(<App />);
+    // The first job is pre-selected after login; choose the second one by keyboard.
+    const frontend = await screen.findByRole('button', { name: 'Frontend Engineer' });
+    expect(frontend.getAttribute('aria-pressed')).toBe('false');
+
+    const user = userEvent.setup();
+    let tabs = 0;
+    while (document.activeElement !== frontend && tabs < 10) {
+      await user.tab();
+      tabs++;
+    }
+    expect(document.activeElement).toBe(frontend);
+    await user.keyboard('{Enter}');
+
+    expect(frontend.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Backend Engineer' }).getAttribute('aria-pressed')).toBe('false');
+    expect(await axeViolations()).toEqual([]); // the apply form that appears is accessible too
+  });
+
+  it('a failed login is announced to screen readers', async () => {
+    fakeServer({ ...loggedOut, '/auth/login': [401, { error: 'Wrong email or password.' }] });
+    render(<App />);
+    const form = (await screen.findByRole('heading', { name: 'Log in to apply' })).closest('section');
+    await userEvent.type(within(form).getByLabelText('Email'), 'a@example.com');
+    await userEvent.type(within(form).getByLabelText('Password'), 'wrong-password');
+    await userEvent.click(within(form).getByRole('button', { name: 'Log in' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Wrong email or password.');
+  });
+
+  it('sends the CSRF header on changes, not on reads', async () => {
+    const calls = fakeServer({ ...loggedOut, '/auth/login': [401, { error: 'x' }] });
+    render(<App />);
+    const form = (await screen.findByRole('heading', { name: 'Log in to apply' })).closest('section');
+    await userEvent.type(within(form).getByLabelText('Email'), 'a@example.com');
+    await userEvent.type(within(form).getByLabelText('Password'), 'pw');
+    await userEvent.click(within(form).getByRole('button', { name: 'Log in' }));
+    await screen.findByRole('alert');
+    const login = calls.find((c) => c.path === '/auth/login');
+    expect(login.method).toBe('POST');
+    expect(login.headers['X-Requested-With']).toBe('XMLHttpRequest');
+    expect(calls.filter((c) => c.method === 'GET').every((c) => !c.headers['X-Requested-With'])).toBe(true);
+  });
+});

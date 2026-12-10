@@ -139,3 +139,26 @@ groups:
           summary: "Requests are waiting for a database connection"
           description: "{{ $value }} request(s) waiting for a free database connection for 5+ minutes."
           runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#databasepoolexhausted
+
+      - alert: NotificationsRetrying
+        # Deliveries keep failing for a reason that may pass (mail server or webhook down). Nothing is
+        # lost yet: the outbox retries for about an hour before giving up.
+        expr: sum by (channel) (increase(ats_notifications_total{outcome="retry"}[15m])) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.channel }} notifications are failing and being retried"
+          description: "{{ $value }} {{ $labels.channel }} deliveries failed and were rescheduled in the last 15 minutes."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#notificationsretrying
+
+      - alert: NotificationsFailed
+        # A notification was given up on (8 tries, or a permanent error): a candidate was not told,
+        # or another system missed a stage change. Someone has to look.
+        expr: sum by (channel) (increase(ats_notifications_total{outcome="failed"}[30m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.channel }} notifications failed for good"
+          description: "{{ $value }} {{ $labels.channel }} notification(s) gave up in the last 30 minutes."
+          runbook_url: https://github.com/Monalisakondpan/smart-ats-platform/blob/main/docs/runbook.md#notificationsfailed

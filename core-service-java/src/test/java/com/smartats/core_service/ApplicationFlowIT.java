@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -34,12 +35,20 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import com.smartats.core_service.notification.WebhookSender;
+import java.time.LocalDateTime;
 
 /**
  * Integration tests: the whole Java service against a REAL Postgres and a REAL RabbitMQ.
@@ -75,6 +84,17 @@ class ApplicationFlowIT {
     @ServiceConnection
     static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:3-alpine");
 
+    // A real mail server that keeps every email instead of sending it; its API shows what arrived.
+    @Container
+    static final GenericContainer<?> MAILPIT = new GenericContainer<>("axllent/mailpit:v1.34.1")
+            .withExposedPorts(1025, 8025)
+            .waitingFor(Wait.forHttp("/readyz").forPort(8025));
+
+    // A stand-in for an HR system receiving our webhook: keeps every request (headers + body).
+    private static final String WEBHOOK_SECRET = "integration-test-webhook-secret";
+    private static final List<Map<String, String>> WEBHOOK_CALLS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final HttpServer WEBHOOK = startWebhookReceiver();
+
     private static final Path UPLOADS = createUploadDir();
 
     // A stand-in for the Python resume engine's /internal/embed: every question becomes [1, 0, 0, ...].
@@ -99,6 +119,12 @@ class ApplicationFlowIT {
         registry.add("app.resume-engine.url", () -> "http://127.0.0.1:" + EMBEDDINGS.getAddress().getPort());
         registry.add("app.llm.base-url", () -> "http://127.0.0.1:" + LLM.getAddress().getPort() + "/v1");
         registry.add("app.llm.api-key", () -> "test-key");
+        registry.add("spring.mail.host", MAILPIT::getHost);
+        registry.add("spring.mail.port", () -> MAILPIT.getMappedPort(1025));
+        registry.add("app.notifications.webhook.url",
+                () -> "http://127.0.0.1:" + WEBHOOK.getAddress().getPort() + "/hook");
+        registry.add("app.notifications.webhook.secret", () -> WEBHOOK_SECRET);
+        registry.add("app.notifications.poll-interval", () -> "200ms");
     }
 
     @LocalServerPort
@@ -115,6 +141,16 @@ class ApplicationFlowIT {
 
     @Autowired
     private AuthService authService;
+
+    @Autowired
+    private JsonMapper json;
+
+    @Autowired
+    private com.smartats.core_service.notification.OutboxCleanup outboxCleanup;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private RequestMappingHandlerMapping endpoints;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -174,6 +210,184 @@ class ApplicationFlowIT {
     void anonymousCallersGet401() throws Exception {
         assertThat(send(get("/api/applications/mine", null)).statusCode()).isEqualTo(401);
         assertThat(send(get("/api/jobs/mine", null)).statusCode()).isEqualTo(401);
+    }
+
+    // ---------------------------------------------------------- API documentation
+
+    @Test
+    void theApiDocsListEveryRealEndpointWithASummary() throws Exception {
+        HttpResponse<String> docs = send(get("/api/openapi", null)); // readable without logging in
+        assertThat(docs.statusCode()).isEqualTo(200);
+        JsonNode paths = json.readTree(docs.body()).get("paths");
+
+        int checked = 0;
+        for (RequestMappingInfo info : endpoints.getHandlerMethods().keySet()) {
+            for (String path : info.getPatternValues()) {
+                if (!path.startsWith("/api/") || path.startsWith("/api/openapi") || path.startsWith("/api/docs")) {
+                    continue; // only our own API, not the docs pages themselves
+                }
+                for (var method : info.getMethodsCondition().getMethods()) {
+                    String where = method + " " + path;
+                    JsonNode operation = paths.path(path).path(method.name().toLowerCase());
+                    assertThat(operation.isMissingNode()).as(where + " is in the docs").isFalse();
+                    assertThat(operation.path("summary").asString("")).as(where + " has a summary").isNotBlank();
+                    boolean changes = !method.name().equals("GET");
+                    boolean documentsCsrfHeader = false;
+                    for (JsonNode parameter : operation.path("parameters")) {
+                        documentsCsrfHeader |= "X-Requested-With".equals(parameter.path("name").asString(""));
+                    }
+                    assertThat(documentsCsrfHeader).as(where + " documents the CSRF header").isEqualTo(changes);
+                    checked++;
+                }
+            }
+        }
+        assertThat(checked).as("endpoints checked").isGreaterThanOrEqualTo(19);
+        assertThat(paths.has("/actuator/health")).as("health stays off the public docs").isFalse();
+    }
+
+    @Test
+    void theApiDocsPageIsServed() throws Exception {
+        HttpClient followingRedirects = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
+        HttpResponse<String> page = followingRedirects.send(get("/api/docs", null), HttpResponse.BodyHandlers.ofString());
+        assertThat(page.statusCode()).isEqualTo(200);
+        assertThat(page.body()).containsIgnoringCase("swagger-ui");
+    }
+
+    // ---------------------------------------------------------- integrations: email, webhook, CSV
+
+    @Test
+    void stageChangesEmailTheCandidateAndSignAWebhookButARejectionEmailWaits() throws Exception {
+        Session candidate = newCandidate();
+        String address = jdbc.queryForObject("SELECT email FROM users WHERE id = ?", String.class, candidate.userId());
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        int appId = idOf(candidate.apply(PRIYAS_JOB, PDF, Map.of()).body());
+        String stagePath = "/api/applications/" + appId + "/stage";
+        assertThat(priya.patch(stagePath, "{\"stage\":\"SCREENING\"}").statusCode()).isEqualTo(200);
+        assertThat(priya.patch(stagePath, "{\"stage\":\"INTERVIEW\"}").statusCode()).isEqualTo(200);
+
+        // The interview email really arrives at the mail server; screening sends none.
+        List<JsonNode> mails = waitFor(() -> mailsTo(address), found -> found.size() == 1);
+        assertThat(mails.get(0).path("Subject").asString()).isEqualTo("Interview invitation: Backend Software Engineer");
+
+        // The webhook got both changes, each signed: the receiver can recompute the signature.
+        List<Map<String, String>> calls = waitFor(() -> webhookCallsFor(appId), found -> found.size() == 2);
+        for (Map<String, String> call : calls) {
+            assertThat(call.get("signature")).isEqualTo("sha256=" + WebhookSender.sign(
+                    WEBHOOK_SECRET.getBytes(StandardCharsets.UTF_8), call.get("timestamp") + "." + call.get("body")));
+            assertThat(call.get("body")).doesNotContain(address); // ids and stages only
+        }
+        assertThat(calls).extracting(c -> json.readTree(c.get("body")).path("data").path("toStage").asString())
+                .containsExactlyInAnyOrder("SCREENING", "INTERVIEW");
+
+        // A rejection: the webhook is told at once, but the email waits for the 48-hour notice delay.
+        assertThat(priya.patch(stagePath, "{\"stage\":\"REJECTED\"}").statusCode()).isEqualTo(200);
+        waitFor(() -> webhookCallsFor(appId), found -> found.size() == 3);
+        LocalDateTime sendAt = jdbc.queryForObject("SELECT deliver_after FROM outbox_events WHERE application_id = ?"
+                + " AND channel = 'EMAIL' AND status = 'PENDING'", LocalDateTime.class, appId);
+        assertThat(sendAt).isAfter(LocalDateTime.now().plusHours(47));
+        assertThat(mailsTo(address)).hasSize(1); // the sender has run several times since: still nothing
+
+        // Two days later (moved back in the database instead of waiting), it is sent.
+        jdbc.update("UPDATE outbox_events SET deliver_after = ? WHERE application_id = ? AND status = 'PENDING'",
+                LocalDateTime.now().minusMinutes(1), appId);
+        mails = waitFor(() -> mailsTo(address), found -> found.size() == 2);
+        assertThat(mails).extracting(m -> m.path("Subject").asString())
+                .contains("Your application for Backend Software Engineer");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE application_id = ? AND status <> 'SENT'",
+                Integer.class, appId)).isZero();
+    }
+
+    @Test
+    void onlyTheOwningRecruiterCanExportTheCandidatesAsCsvAndFormulasAreDefused() throws Exception {
+        Session candidate = newCandidate();
+        candidate.apply(PRIYAS_JOB, PDF, Map.of());
+        jdbc.update("UPDATE users SET full_name = ? WHERE id = ?", "=HYPERLINK(\"http://evil\")", candidate.userId());
+        String path = "/api/applications/job/" + PRIYAS_JOB + "/export";
+
+        HttpResponse<String> csv = login(PRIYA, SEED_PASSWORD).get(path);
+        assertThat(csv.statusCode()).isEqualTo(200);
+        assertThat(csv.headers().firstValue("Content-Type").orElse("")).startsWith("text/csv");
+        assertThat(csv.headers().firstValue("Content-Disposition").orElse(""))
+                .contains("attachment").contains("job-1-candidates.csv");
+        assertThat(csv.body()).startsWith("\uFEFFRank,Candidate,Email,Stage")
+                .contains("\"'=HYPERLINK(\"\"http://evil\"\")\""); // shown as text, never run as a formula
+
+        assertThat(newRecruiter().get(path).statusCode()).isEqualTo(404); // not their job
+        assertThat(candidate.get(path).statusCode()).isEqualTo(403);    // candidates never see this list
+    }
+
+    @Test
+    void theNightlyCleanupDeletesOnlyOldFinishedNotifications() throws Exception {
+        int appId = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        LocalDateTime old = LocalDateTime.now().minusDays(40);
+        LocalDateTime recent = LocalDateTime.now().minusDays(2);
+        String insert = "INSERT INTO outbox_events (channel, application_id, payload, deliver_after, status, created_at)"
+                + " VALUES ('EMAIL', ?, CAST(? AS jsonb), ?, ?, ?)";
+        jdbc.update(insert, appId, "{\"case\":\"old sent\"}", old, "SENT", old);
+        jdbc.update(insert, appId, "{\"case\":\"old failed\"}", old, "FAILED", old);
+        jdbc.update(insert, appId, "{\"case\":\"old but still waiting\"}", LocalDateTime.now().plusDays(1), "PENDING", old);
+        jdbc.update(insert, appId, "{\"case\":\"recent sent\"}", recent, "SENT", recent);
+
+        assertThat(outboxCleanup.deleteOldNotifications()).isGreaterThanOrEqualTo(2);
+
+        assertThat(jdbc.queryForList("SELECT payload->>'case' FROM outbox_events WHERE application_id = ? ORDER BY id",
+                String.class, appId)).containsExactly("old but still waiting", "recent sent");
+    }
+
+    /** Emails Mailpit received for one address. */
+    private List<JsonNode> mailsTo(String address) throws Exception {
+        HttpResponse<String> res = http.send(HttpRequest.newBuilder(URI.create("http://" + MAILPIT.getHost() + ":"
+                + MAILPIT.getMappedPort(8025) + "/api/v1/messages?limit=500")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        List<JsonNode> found = new java.util.ArrayList<>();
+        for (JsonNode message : json.readTree(res.body()).path("messages")) {
+            for (JsonNode to : message.path("To")) {
+                if (address.equalsIgnoreCase(to.path("Address").asString(""))) {
+                    found.add(message);
+                }
+            }
+        }
+        return found;
+    }
+
+    private List<Map<String, String>> webhookCallsFor(int applicationId) {
+        return WEBHOOK_CALLS.stream()
+                .filter(call -> json.readTree(call.get("body")).path("data").path("applicationId").asInt()
+                        == applicationId)
+                .toList();
+    }
+
+    private interface Check<T> {
+        T get() throws Exception;
+    }
+
+    /** The outbox delivers in the background: ask again for up to 15 s until the condition holds. */
+    private static <T> T waitFor(Check<T> check, java.util.function.Predicate<T> done) throws Exception {
+        T value = check.get();
+        for (int i = 0; i < 75 && !done.test(value); i++) {
+            Thread.sleep(200);
+            value = check.get();
+        }
+        assertThat(done.test(value)).as("condition reached in time, last value: %s", value).isTrue();
+        return value;
+    }
+
+    private static HttpServer startWebhookReceiver() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/hook", exchange -> {
+                WEBHOOK_CALLS.add(Map.of(
+                        "body", new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8),
+                        "signature", String.valueOf(exchange.getRequestHeaders().getFirst(WebhookSender.SIGNATURE_HEADER)),
+                        "timestamp", String.valueOf(exchange.getRequestHeaders().getFirst(WebhookSender.TIMESTAMP_HEADER))));
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     // ---------------------------------------------------------- health checks
@@ -426,6 +640,9 @@ class ApplicationFlowIT {
     void theAssistantReadsOnlyMyDataAndNeverSendsEmailAddressesToTheModel() throws Exception {
         Session priya = login(PRIYA, SEED_PASSWORD);
         int applicant = idOf(newCandidate().apply(PRIYAS_JOB, PDF, Map.of()).body());
+        // Other tests add applicants to the same job, and the tool returns the top 5 only. Unscored
+        // applicants tie and the oldest ranks first, so make this one the oldest: it is always on the list.
+        jdbc.update("UPDATE applications SET applied_at = TIMESTAMP '2000-01-01 00:00' WHERE id = ?", applicant);
         LLM_REQUESTS.clear();
 
         // The model asks for Priya's ranked candidates, then answers.

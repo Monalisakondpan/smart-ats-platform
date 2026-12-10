@@ -1,59 +1,35 @@
-# HrDashboardAngular
+# Recruiter dashboard (Angular)
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.3.0.
+Where recruiters post jobs, review ranked candidates and move them through the pipeline, read
+the AI analysis, search resumes, ask the assistant and approve or decline its suggestions. It
+talks only to the core service (`src/app/api.ts`).
 
-## Development server
+## Run it on its own (for development)
 
-To start a local development server, run:
-
-```bash
-ng serve
+```sh
+npm ci
+docker compose stop hr-dashboard   # from the project folder: it uses the same port
+npx ng serve                       # http://localhost:4200, reloads on every change
 ```
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+## Check
 
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
-
-```bash
-ng generate component component-name
+```sh
+npm run lint
+npx ng test --watch=false   # includes accessibility checks (axe-core), a11y.spec.ts
+npx ng build
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+Accessibility: see [docs/accessibility.md](../docs/accessibility.md).
 
-```bash
-ng generate --help
-```
+## Where things are
 
-## Building
-
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+| File | What |
+|---|---|
+| `app.ts`, `app.html` | Jobs, ranked candidates, stage buttons, paging |
+| `login.ts` | Recruiter login |
+| `ai-analysis.ts` | The per-candidate AI analysis panel |
+| `resume-search.ts` | Search by meaning and words |
+| `assistant.ts` | Ask the assistant |
+| `suggestions.ts` | AI suggestions awaiting approval |
+| `api.ts` | API address, the interceptor that adds the cookie and CSRF header, error messages |

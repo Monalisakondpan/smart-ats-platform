@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { api } from './api';
 
 // Same limits as the server (RegistrationRules.java). The server checks again: this is only
@@ -15,6 +15,7 @@ export default function AuthPanel({ onLoggedIn }) {
   const [busy, setBusy] = useState(false);
 
   const isRegister = mode === 'register';
+  const passwordHintId = useId();
 
   const switchMode = () => {
     setMode(isRegister ? 'login' : 'register');
@@ -82,12 +83,19 @@ export default function AuthPanel({ onLoggedIn }) {
             type="password"
             autoComplete={isRegister ? 'new-password' : 'current-password'}
             minLength={isRegister ? MIN_PASSWORD : undefined}
+            aria-describedby={isRegister ? passwordHintId : undefined}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
           />
-          {isRegister && <span className="hint">At least {MIN_PASSWORD} characters.</span>}
         </label>
+        {/* Outside the label, so the field's name stays "Password"; screen readers read the hint
+            as its description. */}
+        {isRegister && (
+          <span id={passwordHintId} className="hint">
+            At least {MIN_PASSWORD} characters.
+          </span>
+        )}
 
         <button type="submit" className="submit-btn" disabled={busy}>
           {busy ? 'Please wait…' : isRegister ? 'Create account' : 'Log in'}

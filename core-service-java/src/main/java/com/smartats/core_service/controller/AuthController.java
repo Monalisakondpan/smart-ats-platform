@@ -1,5 +1,7 @@
 package com.smartats.core_service.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.smartats.core_service.dto.LoginRequest;
 import com.smartats.core_service.dto.RegisterRequest;
 import com.smartats.core_service.dto.UserResponse;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@Tag(name = "Auth", description = "Sign-up, login and the current user")
 @RequestMapping("/api/auth")
 public class AuthController {
 
@@ -34,12 +37,14 @@ public class AuthController {
         this.authCookies = authCookies;
     }
 
+    @Operation(summary = "Create a candidate account", description = "Public sign-up always creates a CANDIDATE. Recruiters are created with the server command `create-recruiter`.")
     @PostMapping("/register")
     public ResponseEntity<UserResponse> register(@RequestBody RegisterRequest request) {
         User user = authService.register(request);
         return loggedIn(HttpStatus.CREATED, user);
     }
 
+    @Operation(summary = "Log in", description = "Sets the HttpOnly login cookie. After 5 wrong passwords for an account (or 20 from one address) in 15 minutes, answers 429 with Retry-After.")
     @PostMapping("/login")
     public ResponseEntity<UserResponse> login(@RequestBody LoginRequest request, HttpServletRequest http) {
         if (request == null) {
@@ -52,6 +57,7 @@ public class AuthController {
         return loggedIn(HttpStatus.OK, user);
     }
 
+    @Operation(summary = "Log out", description = "Clears the login cookie.")
     @PostMapping("/logout")
     public ResponseEntity<Void> logout() {
         return ResponseEntity.noContent()
@@ -59,6 +65,7 @@ public class AuthController {
                 .build();
     }
 
+    @Operation(summary = "Who am I", description = "The logged-in user, or 401.")
     @GetMapping("/me")
     public UserResponse me(@AuthenticationPrincipal AuthUser user) {
         return new UserResponse(user.id(), user.fullName(), user.email(), user.role());

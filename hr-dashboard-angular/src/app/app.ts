@@ -114,6 +114,11 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  /** All candidates of this job as a CSV file (spreadsheets, other HR systems). */
+  exportUrl(jobId: number): string {
+    return `${API_BASE}/applications/job/${jobId}/export`;
+  }
+
   resumeUrl(applicationId: number): string {
     return `${API_BASE}/applications/${applicationId}/resume`;
   }

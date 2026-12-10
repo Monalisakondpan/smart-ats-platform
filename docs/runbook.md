@@ -282,6 +282,49 @@ restarting `core-service` releases its connections.
 
 ---
 
+## NotificationsRetrying
+
+**What it means:** emails or webhooks keep failing for a reason that may pass, and the outbox is
+retrying them (30 s, 1 min, 2 min, ... up to 1 hour apart, about an hour in total). Nothing is lost
+yet, but candidates are not being told about their interviews and offers.
+
+**Check:**
+1. Which channel? The alert's `channel` label, or the dashboard's "Notifications" panel.
+2. Why? The last error is stored with each row:
+   ```sh
+   docker exec ats-postgres psql -U ats_admin -d smart_ats_db -c \
+     "SELECT id, channel, attempts, deliver_after, last_error FROM outbox_events WHERE status = 'PENDING' ORDER BY id"
+   ```
+3. Email: is the mail server up? `docker compose ps mailpit` (in production: your SMTP provider's status page).
+4. Webhook: does the receiving system answer? 5xx and 429 are retried; the logs show the status code.
+
+**Fix:** bring the mail server or the receiving system back. The waiting notifications go out on
+their next try by themselves; no action is needed in Smart ATS.
+
+## NotificationsFailed
+
+**What it means:** a notification was given up on: 8 failed tries, or an error a retry cannot fix
+(a webhook answering 400/401/404, an unusable email address). A candidate was not told, or another
+system missed a stage change.
+
+**Check:**
+```sh
+docker exec ats-postgres psql -U ats_admin -d smart_ats_db -c \
+  "SELECT id, channel, application_id, attempts, last_error FROM outbox_events WHERE status = 'FAILED' ORDER BY id DESC LIMIT 20"
+```
+- `Webhook answered HTTP 401/403`: the receiver rejects our signature; check both sides use the same `WEBHOOK_SECRET`.
+- `Webhook answered HTTP 404`: `WEBHOOK_URL` is wrong.
+- `No usable email address`: fix the candidate's account.
+
+**Fix, then send again:** once the cause is fixed, put the rows back in the queue. They go out
+within seconds (pick the ids from the query above):
+```sh
+docker exec ats-postgres psql -U ats_admin -d smart_ats_db -c \
+  "UPDATE outbox_events SET status = 'PENDING', attempts = 0, deliver_after = now(), last_error = NULL WHERE id IN (...)"
+```
+A webhook receiver may then see an event twice; that is why every event has an id
+(`X-SmartATS-Event-Id`) for it to ignore repeats.
+
 ## Assistant answers "unavailable" or "busy"
 
 Not an alert (yet): recruiters report it, or you see 503s on `POST /api/assistant/ask`.

@@ -1,16 +1,25 @@
-# React + Vite
+# Candidate portal (React)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Where candidates sign up, browse open jobs, apply with a PDF resume and follow their
+applications. It talks only to the core service (`VITE_API_URL`, default
+`http://localhost:8080/api`), with the login cookie and the `X-Requested-With` header.
 
-Currently, two official plugins are available:
+## Run it on its own (for development)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```sh
+npm ci
+docker compose stop candidate-portal   # from the project folder: it uses the same port
+npm run dev                            # http://localhost:5173, reloads on every change
+```
 
-## React Compiler
+## Check
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```sh
+npm run lint
+npm test        # component tests + accessibility checks (Vitest, jsdom, axe-core)
+npm run build
+```
 
-## Expanding the Oxlint configuration
+Accessibility: see [docs/accessibility.md](../docs/accessibility.md).
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+In Docker the built site is served by nginx (see `Dockerfile` and `nginx.conf`).

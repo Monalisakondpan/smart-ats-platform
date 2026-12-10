@@ -11,6 +11,7 @@
     }
   </header>
 
+  <main>
   @if (errorMessage()) {
     <div class="alert" role="alert">{{ errorMessage() }}</div>
   }
@@ -29,9 +30,18 @@
     <aside class="panel">
       <h2>Post a New Job</h2>
       <form (ngSubmit)="createJob()" class="job-form">
-        <input type="text" [(ngModel)]="newTitle" name="title" placeholder="Job Title (e.g. Full Stack Engineer)" required />
-        <textarea [(ngModel)]="newDescription" name="description" rows="2" placeholder="Short job description"></textarea>
-        <input type="text" [(ngModel)]="newSkills" name="skills" placeholder="Required Skills (comma-separated: Java, React, Docker)" required />
+        <label>
+          Job title
+          <input type="text" [(ngModel)]="newTitle" name="title" placeholder="e.g. Full Stack Engineer" required />
+        </label>
+        <label>
+          Description
+          <textarea [(ngModel)]="newDescription" name="description" rows="2" placeholder="Short job description"></textarea>
+        </label>
+        <label>
+          Required skills <span class="hint-inline">(comma-separated)</span>
+          <input type="text" [(ngModel)]="newSkills" name="skills" placeholder="Java, React, Docker" required />
+        </label>
         <button type="submit" class="btn-primary">+ Publish Job</button>
       </form>
 
@@ -39,8 +49,11 @@
       <h2>My Open Jobs ({{ jobPage().totalItems }})</h2>
       <ul class="job-list">
         @for (job of jobPage().items; track job.id) {
-          <li [class.active]="job.id === selectedJobId()" (click)="selectJob(job.id)">
-            <strong>{{ job.title }}</strong>
+          <!-- The title is the real button (keyboard + screen readers); CSS stretches its
+               click area over the whole item, so the mouse can still click anywhere on it. -->
+          <li [class.active]="job.id === selectedJobId()">
+            <button type="button" class="job-select" [attr.aria-pressed]="job.id === selectedJobId()"
+                    (click)="selectJob(job.id)">{{ job.title }}</button>
             <div class="skills-mini">{{ job.requiredSkills.join(', ') }}</div>
           </li>
         }
@@ -55,12 +68,16 @@
     </aside>
 
     <!-- Right Column: Ranked Candidates & Stage Controls -->
-    <main class="panel">
+    <section class="panel">
       <div class="panel-header">
         <h2>Ranked Candidates ({{ candidatePage().totalItems }}, best match first)</h2>
         @if (selectedJobId() !== null) {
           <div class="header-actions">
             <button (click)="showCandidatePage(candidatePage().page)" class="btn-refresh">↻ Refresh</button>
+            @if (candidatePage().totalItems > 0) {
+              <!-- A plain link: the browser sends the login cookie and saves the file itself. -->
+              <a class="btn-refresh" [href]="exportUrl(selectedJobId()!)" download>⬇ Export CSV</a>
+            }
             <button (click)="closeJob(selectedJobId()!)" class="btn-reject">Close Job</button>
           </div>
         }
@@ -140,7 +157,8 @@
           <button type="button" (click)="showCandidatePage(candidatePage().page + 1)" [disabled]="candidatePage().page >= candidatePage().totalPages - 1">Next →</button>
         </nav>
       }
-    </main>
+    </section>
   </div>
   }
+  </main>
 </div>
