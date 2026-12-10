@@ -146,7 +146,7 @@ describe('Candidate portal', () => {
     render(<App />);
     const zone = (await screen.findByRole('heading', { name: 'Delete my account' })).closest('section');
     await userEvent.click(within(zone).getByRole('button', { name: 'Delete my account…' }));
-    await userEvent.type(within(zone).getByLabelText('Enter your password to confirm'), 'ChangeMe123!');
+    await userEvent.type(within(zone).getByLabelText('Enter your password to confirm'), 'test-only-password');
     await userEvent.click(within(zone).getByRole('button', { name: 'Permanently delete my account' }));
 
     expect((await screen.findByRole('status')).textContent).toContain('Your account and all your data have been deleted.');
@@ -154,6 +154,6 @@ describe('Candidate portal', () => {
     const call = calls.find((c) => c.path === '/auth/delete-account');
     expect(call.method).toBe('POST');
     expect(call.headers['X-Requested-With']).toBe('XMLHttpRequest');
-    expect(JSON.parse(call.body)).toEqual({ password: 'ChangeMe123!' });
+    expect(JSON.parse(call.body)).toEqual({ password: 'test-only-password' });
   });
 });
