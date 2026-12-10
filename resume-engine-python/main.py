@@ -2,6 +2,7 @@ import contextvars
 import json
 import logging
 import os
+import queue
 import re
 import threading
 import time
@@ -173,18 +174,55 @@ class PermanentError(Exception):
 
 
 # ---------------------------------------------------------------- database
+# Connections are reused. Opening one costs ~5 ms (network + password check), a third of the
+# time to score one resume (measured, see docs/performance.md). Idle ones wait here; at most one
+# per worker plus one (health checks) is kept, any extra is closed after use.
+_idle_connections: queue.LifoQueue = queue.LifoQueue(maxsize=SCORING_WORKERS + 1)
+
+
+def _connect():
+    return psycopg2.connect(host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASSWORD)
+
+
+def _checkout():
+    """An idle connection that still works, or a new one. Never waits for another thread."""
+    while True:
+        try:
+            conn = _idle_connections.get_nowait()
+        except queue.Empty:
+            return _connect()
+        try:
+            # Idle connections die when the database restarts. A quick ping (~0.2 ms) finds out
+            # now, instead of failing the resume that would have used it.
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+            conn.rollback()
+            return conn
+        except psycopg2.Error:
+            conn.close()  # dead: drop it and try the next one
+
+
 @contextmanager
 def db_cursor():
-    """Opens a connection, commits on success, rolls back on error, always closes."""
-    conn = psycopg2.connect(
-        host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASSWORD
-    )
+    """A cursor on a reused connection. Commits on success, rolls back on error.
+    A connection that hit a database error is closed, never handed out again."""
+    conn = _checkout()
+    broken = False
     try:
         # "with conn" = commit on success / rollback on error; the cursor closes itself
         with conn, conn.cursor() as cur:
             yield cur
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        broken = True
+        raise
     finally:
-        conn.close()
+        if broken or conn.closed:
+            conn.close()
+        else:
+            try:
+                _idle_connections.put_nowait(conn)
+            except queue.Full:
+                conn.close()
 
 
 # ---------------------------------------------------------------- resume processing
@@ -373,8 +411,8 @@ def mq_parameters() -> pika.ConnectionParameters:
 
 
 def declare_queues(channel) -> None:
-    for queue, arguments in QUEUE_ARGUMENTS.items():
-        channel.queue_declare(queue=queue, durable=True, arguments=arguments or None)
+    for queue_name, arguments in QUEUE_ARGUMENTS.items():
+        channel.queue_declare(queue=queue_name, durable=True, arguments=arguments or None)
 
 
 def workers_connected() -> int:

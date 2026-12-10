@@ -138,7 +138,8 @@ than usual (very large PDFs), or are there simply more uploads?
 **Fix:** it usually drains by itself once the burst is over. If it keeps growing, add workers:
 set `SCORING_WORKERS=4` in `.env`, then `docker compose up -d resume-engine`. They are threads in one
 process, so they help most when time goes to waiting (database, disk); for CPU-heavy PDF parsing,
-check the effect on "Scoring time (p95)" before adding more.
+check the effect on "Scoring time (p95)" before adding more. Measured: 2 workers ~360 resumes/s,
+4 workers ~450/s on a small PDF (see [performance.md](performance.md#scoring-throughput)).
 
 ## ResumesParkedAsFailed
 
