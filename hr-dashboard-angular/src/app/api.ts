@@ -3,6 +3,9 @@ import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 /** The Java core service. One place to change it. */
 export const API_BASE = 'http://localhost:8080/api';
 
+/** The candidate portal, linked from the header. */
+export const PORTAL_URL = 'http://localhost:5173';
+
 /** The logged-in person, as GET /api/auth/me returns it. */
 export interface User {
   id: number;

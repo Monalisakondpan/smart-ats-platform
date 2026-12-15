@@ -3,11 +3,13 @@
     <h1>Smart ATS — Recruiter Dashboard</h1>
     @if (user(); as me) {
       <div class="user-box">
-        <span class="badge">{{ me.fullName }}</span>
+        <span class="signed-in">Signed in as <strong>{{ me.fullName }}</strong></span>
         <button type="button" class="btn-logout" (click)="logout()">Log out</button>
       </div>
     } @else {
-      <span class="badge">Live Pipeline</span>
+      <a class="header-link" [href]="portalUrl" target="_blank" rel="noopener">
+        Candidate portal <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span>
+      </a>
     }
   </header>
 

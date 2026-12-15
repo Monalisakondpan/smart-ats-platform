@@ -68,6 +68,15 @@ describe('Candidate portal', () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it('the header links to the recruiter dashboard in a new tab', async () => {
+    fakeServer(loggedOut);
+    render(<App />);
+    const link = await screen.findByRole('link', { name: /Recruiter login/ });
+    expect(link.getAttribute('href')).toBe('http://localhost:4200');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
+  });
+
   it('the sign-up form breaks no axe rule, and every field has a label', async () => {
     fakeServer(loggedOut);
     render(<App />);

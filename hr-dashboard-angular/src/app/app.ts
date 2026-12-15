@@ -1,7 +1,7 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { API_BASE, Page, User, emptyPage, errorMessage } from './api';
+import { API_BASE, PORTAL_URL, Page, User, emptyPage, errorMessage } from './api';
 import { Login } from './login';
 import { AiAnalysisPanel } from './ai-analysis';
 import { ResumeSearch } from './resume-search';
@@ -50,6 +50,8 @@ const CANDIDATES_PER_PAGE = 20;
 })
 export class App implements OnInit, OnDestroy {
   private http = inject(HttpClient);
+  /** The candidate portal, linked from the header when logged out. */
+  readonly portalUrl = PORTAL_URL;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private pollCount = 0;
 

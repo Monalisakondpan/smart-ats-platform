@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { api, EMPTY_PAGE } from './api';
+import { api, DASHBOARD_URL, EMPTY_PAGE } from './api';
 import AuthPanel from './AuthPanel';
 import DeleteAccount from './DeleteAccount';
 import MyApplications from './MyApplications';
@@ -262,13 +262,16 @@ function App() {
         </div>
         {user ? (
           <div className="user-box">
-            <span className="portal-badge">{user.fullName}</span>
+            <span className="signed-in">Signed in as <strong>{user.fullName}</strong></span>
             <button type="button" className="logout-btn" onClick={handleLogout}>
               Log out
             </button>
           </div>
         ) : (
-          <span className="portal-badge">Candidate View</span>
+          <a className="header-link" href={DASHBOARD_URL} target="_blank" rel="noopener noreferrer">
+            Recruiter login <span aria-hidden="true">↗</span>
+            <span className="visually-hidden"> (opens in a new tab)</span>
+          </a>
         )}
       </header>
 

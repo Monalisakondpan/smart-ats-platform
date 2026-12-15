@@ -4,8 +4,11 @@
   box-sizing: border-box;
   padding: 24px;
   text-align: left;
-  background: #1a1a1a;
+  background: #000000;
   color: #e5e5e5;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
   font-size: 16px;
   letter-spacing: normal;
 }
@@ -264,3 +267,12 @@ h2[tabindex="-1"]:focus-visible { outline: 2px solid #ff8c00; outline-offset: 4p
   .card { padding: 16px; }
   header { flex-wrap: wrap; gap: 8px; }
 }
+
+/* Header: a real link (outlined, unlike the orange action buttons) and plain signed-in text */
+.header-link {
+  color: #ff8c00; border: 1px solid #ff8c00; border-radius: 999px; padding: 8px 16px;
+  font-weight: 600; font-size: 14px; text-decoration: none; white-space: nowrap;
+}
+.header-link:hover { background: #ff8c00; color: #000000; }
+.signed-in { color: #d4d4d4; font-size: 14px; }
+.signed-in strong { color: #ffffff; }

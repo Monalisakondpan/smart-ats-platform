@@ -1,6 +1,8 @@
 // One place for every call to the Java service, so login rules are applied the same way everywhere.
 
 export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080/api';
+// The recruiter dashboard, linked from the header.
+export const DASHBOARD_URL = import.meta.env.VITE_DASHBOARD_URL || 'http://localhost:4200';
 
 /** An error from the server, with the HTTP status (401 = not logged in, 403, 409, ...). */
 export class ApiError extends Error {
