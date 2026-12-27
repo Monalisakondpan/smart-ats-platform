@@ -42,6 +42,10 @@ command, with tests and CI on every pull request, logs, metrics, dashboards, ale
   the application yet, the ATS revises its decision (a lifted rejection's email is cancelled);
   otherwise only the score changes. The card shows the keyword score, the new score, and the
   AI's verdict on each skill.
+- The AI step is a LangGraph workflow (analyse → evidence guardrail → human review, proposal or
+  nothing): evidence that is not in the resume sends the application to a recruiter, and a strong
+  verified match becomes a "move to Interview" suggestion the recruiter approves or declines
+  ([docs/ai.md](docs/ai.md#4b-screening-workflow-langgraph)).
 - Set an ATS pass mark per job (default 60%). Each scored resume is decided automatically:
   at or above the mark it moves to SCREENING; up to 15 points below, it waits for a recruiter;
   lower, it is rejected (shown and emailed after the usual delay). An unreadable resume or a

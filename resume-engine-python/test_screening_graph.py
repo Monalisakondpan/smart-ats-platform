@@ -1,11 +1,8 @@
-"""The LangGraph screening workflow: every branch, retries, and the human review pause."""
-import itertools
-
+"""The LangGraph screening workflow: every branch, and errors left to the worker."""
 import pytest
-from langgraph.types import Command
 
 import ai_analysis
-import screening_graph
+import screening_graph as sg
 
 SKILLS = ["Java", "Docker", "Kubernetes", "SQL"]
 RESUME = ("Backend engineer.\nBuilt Java services for payments.\nShipped them with Docker.\n"
@@ -36,73 +33,56 @@ class FakeClient:
 
 ALL_FOUND = answer({"Java": "Built Java services for payments.", "Docker": "Shipped them with Docker.",
                     "Kubernetes": "Ran workloads on Kubernetes.", "SQL": "Wrote SQL reports."})
+THREE_OF_FOUR = answer({"Java": "Built Java services for payments.", "Docker": "Shipped them with Docker.",
+                        "SQL": "Wrote SQL reports."})
 WEAK = answer({"Java": "Built Java services for payments."})
 INVENTED = answer({"Java": "Built Java services for payments.", "Docker": "Shipped them with Docker.",
                    "Kubernetes": "Led a 50-node Kubernetes migration.",  # not in the resume
                    "SQL": "Wrote SQL reports."})
 
-_threads = itertools.count()
-
 
 def run(client, resume=RESUME):
-    graph = screening_graph.build(client)
-    config = {"configurable": {"thread_id": f"t{next(_threads)}"}}
-    state = graph.invoke({"job_title": "Backend", "job_description": "", "required_skills": SKILLS,
-                          "resume_text": resume}, config)
-    return graph, config, state
+    return sg.screen(sg.build(client), "Backend", "", SKILLS, resume)
 
 
-def test_verified_strong_match_is_proposed_without_review():
-    _, _, state = run(FakeClient(ALL_FOUND))
-    assert state["outcome"] == "PROPOSE_INTERVIEW"
+def test_a_strong_verified_match_is_proposed_for_interview():
+    state = run(FakeClient(ALL_FOUND))
+    assert state["outcome"] == sg.PROPOSE_INTERVIEW
     assert state["coverage"] == 1.0
-    assert "__interrupt__" not in state
+    assert "100%" in state["reason"]
 
 
-def test_weak_match_ends_with_no_action():
-    _, _, state = run(FakeClient(WEAK))
-    assert state["outcome"] == "NO_ACTION"
+def test_the_proposal_threshold_is_inclusive():
+    assert run(FakeClient(THREE_OF_FOUR))["outcome"] == sg.PROPOSE_INTERVIEW  # 75%
+
+
+def test_a_weak_match_ends_with_no_action():
+    state = run(FakeClient(WEAK))
+    assert state["outcome"] == sg.NO_ACTION
     assert state["coverage"] == 0.25
 
 
-def test_transient_errors_are_retried_then_succeed():
-    client = FakeClient(ai_analysis.TransientLlmError("429"), ai_analysis.TransientLlmError("timeout"),
-                        ALL_FOUND)
-    _, _, state = run(client)
-    assert client.calls == 3
-    assert state["outcome"] == "PROPOSE_INTERVIEW"
+def test_evidence_the_resume_does_not_contain_goes_to_a_person_and_names_the_skill():
+    state = run(FakeClient(INVENTED))
+    assert state["outcome"] == sg.HUMAN_REVIEW
+    assert state["unverified"] == ["Kubernetes"]
+    assert "Kubernetes" in state["reason"]
 
 
-def test_retries_stop_at_the_limit():
-    client = FakeClient(*[ai_analysis.TransientLlmError("429")] * 5)
-    _, _, state = run(client)
-    assert client.calls == screening_graph.MAX_ATTEMPTS
-    assert state["outcome"] == "FAILED"
+def test_unverified_evidence_wins_even_over_a_strong_match():
+    # 3 of 4 proven would be a proposal, but one invented quote means a person decides.
+    assert run(FakeClient(INVENTED))["coverage"] == 0.75
 
 
-def test_permanent_errors_are_not_retried():
-    client = FakeClient(ai_analysis.PermanentLlmError("bad key"), ALL_FOUND)
-    _, _, state = run(client)
-    assert client.calls == 1
-    assert state["outcome"] == "FAILED"
+def test_the_analysis_and_token_counts_come_back_for_the_worker():
+    state = run(FakeClient(ALL_FOUND))
+    assert [s.verdict for s in state["analysis"].skills] == [ai_analysis.FOUND] * 4
+    assert state["reply"].prompt_tokens == 10
 
 
-def test_invented_evidence_pauses_for_a_human_and_names_the_skill():
-    _, _, state = run(FakeClient(INVENTED))
-    assert "outcome" not in state  # paused, nothing decided
-    (pause,) = state["__interrupt__"]
-    assert pause.value["unverified_skills"] == ["Kubernetes"]
-
-
-@pytest.mark.parametrize("accept, outcome", [(True, "PROPOSE_INTERVIEW"), (False, "NO_ACTION")])
-def test_the_reviewer_decides_after_the_pause(accept, outcome):
-    graph, config, _ = run(FakeClient(INVENTED))
-    state = graph.invoke(Command(resume={"accept": accept}), config)
-    assert state["outcome"] == outcome
-    assert "reviewer" in state["reason"]
-
-
-def test_anything_but_an_explicit_accept_is_a_rejection():
-    graph, config, _ = run(FakeClient(INVENTED))
-    state = graph.invoke(Command(resume="yes"), config)
-    assert state["outcome"] == "NO_ACTION"
+@pytest.mark.parametrize("error", [ai_analysis.TransientLlmError("429"), ai_analysis.PermanentLlmError("bad key")])
+def test_model_errors_reach_the_worker_which_retries_from_the_database(error):
+    client = FakeClient(error, ALL_FOUND)
+    with pytest.raises(type(error)):
+        run(client)
+    assert client.calls == 1  # no hidden in-memory retries

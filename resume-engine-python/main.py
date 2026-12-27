@@ -21,6 +21,7 @@ from pypdf import PdfReader
 import ai_analysis as ai
 import ats_decision as ats
 import jd_keywords
+import screening_graph
 import search_index
 from dsa_matcher import CandidateRanking
 
@@ -355,9 +356,11 @@ _UNTOUCHED = {ats.ADVANCED: ("SCREENING", "APPLIED"), ats.NEEDS_REVIEW: ("APPLIE
               ats.REJECTED: ("REJECTED", "APPLIED")}
 
 
-def rescore_with_evidence(cur, application_id: int, verdicts: list[dict]) -> str | None:
+def rescore_with_evidence(cur, application_id: int, verdicts: list[dict], force_review: bool = False) -> str | None:
     """After the AI analysis: weigh the score by its checked evidence and, if no person has acted
-    on the application yet, revise the ATS decision. Returns the new decision, or None.
+    on the application yet, revise the ATS decision. With force_review (evidence that did not
+    check out) the revision is always NEEDS_REVIEW: the machine does not decide on it.
+    Returns the new decision, or None.
     """
     cur.execute(
         """
@@ -380,7 +383,7 @@ def rescore_with_evidence(cur, application_id: int, verdicts: list[dict]) -> str
     untouched = decision in _UNTOUCHED and _UNTOUCHED[decision] == (stage, previous_stage)
     if not untouched:
         return None  # a recruiter moved or overruled it: their decision stands, only the score changed
-    revised = ats.decide(score, pass_mark, has_text=True)
+    revised = ats.NEEDS_REVIEW if force_review else ats.decide(score, pass_mark, has_text=True)
     if revised == decision:
         return None
 
@@ -406,6 +409,36 @@ def rescore_with_evidence(cur, application_id: int, verdicts: list[dict]) -> str
     log.info("Application #%s: AI evidence moved the score to %s%%, ATS decision %s -> %s",
              application_id, score, decision, revised)
     return revised
+
+
+_graphs: dict[int, object] = {}
+
+
+def _graph_for(client):
+    """One compiled screening graph per model client (compiling is cheap, but once is enough)."""
+    if id(client) not in _graphs:
+        _graphs[id(client)] = screening_graph.build(client)
+    return _graphs[id(client)]
+
+
+def propose_next_stage(cur, application_id: int, model: str, reason: str) -> None:
+    """The graph's PROPOSE_INTERVIEW: a suggestion for the job's recruiter, never a stage change.
+
+    It appears in the dashboard's approval panel like the assistant's suggestions; the recruiter
+    approves (the normal, rule-checked move) or declines. Only one open suggestion per application
+    (the database's unique index), so a re-run analysis adds nothing.
+    """
+    cur.execute(
+        """
+        INSERT INTO ai_suggestions (application_id, from_stage, to_stage, reason, model, requested_by, created_at)
+        SELECT a.id, a.stage, CASE a.stage WHEN 'APPLIED' THEN 'SCREENING' ELSE 'INTERVIEW' END,
+               %s, %s, j.recruiter_id, now()
+        FROM applications a JOIN jobs j ON j.id = a.job_id
+        WHERE a.id = %s AND a.stage IN ('APPLIED', 'SCREENING')
+        ON CONFLICT DO NOTHING;
+        """,
+        ("AI screening: " + reason, model, application_id),
+    )
 
 
 def process_resume_event(payload: dict) -> str:
@@ -694,9 +727,11 @@ def run_analysis(client, application_id: int, attempt: int) -> str:
 
         started = time.perf_counter()
         try:
-            analysis, reply = ai.analyse(client, title, description, list(skills or []), resume_text)
+            # The LangGraph workflow: analyse -> guardrail -> human_review | propose | no_action.
+            screening = screening_graph.screen(_graph_for(client), title, description, skills, resume_text)
         finally:
             AI_REQUEST_SECONDS.observe(time.perf_counter() - started)
+        analysis, reply = screening["analysis"], screening["reply"]
     except (ai.TransientLlmError, psycopg2.OperationalError) as exc:
         if attempt < AI_MAX_ATTEMPTS:
             delay = retry_delay_seconds(attempt, getattr(exc, "retry_after", None))
@@ -721,13 +756,17 @@ def run_analysis(client, application_id: int, attempt: int) -> str:
             WHERE application_id = %s;
         """, (client.model, ai.PROMPT_VERSION, analysis.summary,
               json.dumps([s.as_dict() for s in analysis.skills]), analysis.unverified, application_id))
-        # The same transaction: the score never disagrees with the analysis it was weighed by.
-        rescore_with_evidence(cur, application_id, [s.as_dict() for s in analysis.skills])
+        # The same transaction: the score and the graph's outcome never disagree with the analysis.
+        outcome = screening["outcome"]
+        rescore_with_evidence(cur, application_id, [s.as_dict() for s in analysis.skills],
+                              force_review=outcome == screening_graph.HUMAN_REVIEW)
+        if outcome == screening_graph.PROPOSE_INTERVIEW:
+            propose_next_stage(cur, application_id, client.model, screening["reason"])
     found = sum(s.verdict == ai.FOUND for s in analysis.skills)
     # Counts only: resume text and model output stay out of the logs (personal data).
-    log.info("AI analysis of application #%s done: %s/%s skills with evidence, %s unverified, %s+%s tokens",
-             application_id, found, len(analysis.skills), analysis.unverified,
-             reply.prompt_tokens, reply.completion_tokens)
+    log.info("AI analysis of application #%s done: %s/%s skills with evidence, %s unverified, %s+%s tokens, "
+             "screening outcome %s", application_id, found, len(analysis.skills), analysis.unverified,
+             reply.prompt_tokens, reply.completion_tokens, outcome)
     return "done"
 
 
