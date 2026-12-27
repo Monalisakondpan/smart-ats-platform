@@ -208,9 +208,12 @@ class FakeCursor:
         self.store = store
 
     def execute(self, sql, params=()):
-        self.store["sql"].append((" ".join(sql.split()), params))
+        self.last = " ".join(sql.split())
+        self.store["sql"].append((self.last, params))
 
     def fetchone(self):
+        if self.last.startswith("SELECT a.stage"):  # the rescoring step (tested in test_ats_pipeline.py)
+            return self.store.get("rescore_row")
         return self.store["row"]
 
 
@@ -244,8 +247,7 @@ def test_a_good_answer_is_stored_with_its_model_and_prompt_version(db):
     model = FakeModel(answer(("Java", True, "Java 21"), ("Python", True, "made up")))
     assert main.run_analysis(model, 7, 1) == "done"
 
-    sql, params = db["sql"][-1]
-    assert sql.startswith("UPDATE ai_analyses SET status = 'DONE'")
+    sql, params = next(entry for entry in db["sql"] if entry[0].startswith("UPDATE ai_analyses SET status = 'DONE'"))
     assert params[0:2] == ("fake-model", ai.PROMPT_VERSION)
     stored = json.loads(params[3])
     assert [s["verdict"] for s in stored] == [ai.FOUND, ai.NOT_FOUND, ai.UNVERIFIED]

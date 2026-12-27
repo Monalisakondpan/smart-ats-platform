@@ -318,6 +318,96 @@ def resume_path(resume_file: str) -> Path:
     return pdf_path
 
 
+def queue_rejection_email(cur, application_id: int) -> None:
+    """Writes an automatic rejection's email to the outbox, due after the notice delay.
+
+    Call inside the transaction that rejects, so the email exists exactly when the rejection does.
+    """
+    if not REJECTION_EMAIL_ENABLED:
+        return
+    cur.execute(
+        """
+        INSERT INTO outbox_events (channel, application_id, payload, deliver_after, created_at)
+        SELECT 'EMAIL', a.id,
+               jsonb_build_object('eventId', gen_random_uuid()::text, 'toStage', 'REJECTED',
+                                  'jobTitle', j.title, 'candidateName', u.full_name,
+                                  'candidateEmail', u.email),
+               now() + make_interval(secs => %s), now()
+        FROM applications a JOIN jobs j ON j.id = a.job_id JOIN users u ON u.id = a.candidate_id
+        WHERE a.id = %s;
+        """,
+        (REJECTION_NOTICE_DELAY.total_seconds(), application_id),
+    )
+
+
+def cancel_rejection_email(cur, application_id: int) -> None:
+    """Takes back a rejection email that has not gone out yet (the same rule as Java's overrule)."""
+    cur.execute(
+        "DELETE FROM outbox_events WHERE application_id = %s AND channel = 'EMAIL' AND status = 'PENDING' "
+        "AND payload->>'toStage' = 'REJECTED';",
+        (application_id,),
+    )
+
+
+# The stage each automatic decision leaves an application in. While the application is still
+# exactly there, no person has acted on it, and the ATS may revise its own decision.
+_UNTOUCHED = {ats.ADVANCED: ("SCREENING", "APPLIED"), ats.NEEDS_REVIEW: ("APPLIED", None),
+              ats.REJECTED: ("REJECTED", "APPLIED")}
+
+
+def rescore_with_evidence(cur, application_id: int, verdicts: list[dict]) -> str | None:
+    """After the AI analysis: weigh the score by its checked evidence and, if no person has acted
+    on the application yet, revise the ATS decision. Returns the new decision, or None.
+    """
+    cur.execute(
+        """
+        SELECT a.stage, a.previous_stage, a.ats_decision, a.score_breakdown, j.pass_mark
+        FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.id = %s FOR UPDATE OF a;
+        """,
+        (application_id,),
+    )
+    row = cur.fetchone()
+    if row is None or not row[3]:
+        return None  # deleted, or scored before breakdowns existed: nothing to weigh
+    stage, previous_stage, decision, breakdown, pass_mark = row
+    if isinstance(breakdown, str):
+        breakdown = json.loads(breakdown)
+
+    score, breakdown = jd_keywords.apply_ai_evidence(breakdown, verdicts)
+    cur.execute("UPDATE applications SET match_score = %s, score_breakdown = %s::jsonb WHERE id = %s;",
+                (score, json.dumps(breakdown), application_id))
+
+    untouched = decision in _UNTOUCHED and _UNTOUCHED[decision] == (stage, previous_stage)
+    if not untouched:
+        return None  # a recruiter moved or overruled it: their decision stands, only the score changed
+    revised = ats.decide(score, pass_mark, has_text=True)
+    if revised == decision:
+        return None
+
+    new_stage = ats.NEXT_STAGE[revised]
+    # The ATS's first decision was provisional: the stage "before" is APPLIED, as if it had decided
+    # once. So a revised rejection shows the candidate APPLIED during the notice delay, never the
+    # SCREENING the first decision gave for a moment.
+    cur.execute(
+        """
+        UPDATE applications
+        SET ats_decision = %s,
+            previous_stage = CASE WHEN stage <> %s THEN 'APPLIED' ELSE previous_stage END,
+            stage_changed_at = CASE WHEN stage <> %s THEN now() ELSE stage_changed_at END,
+            stage = %s
+        WHERE id = %s;
+        """,
+        (revised, new_stage, new_stage, new_stage, application_id),
+    )
+    if decision == ats.REJECTED:
+        cancel_rejection_email(cur, application_id)
+    if revised == ats.REJECTED:
+        queue_rejection_email(cur, application_id)
+    log.info("Application #%s: AI evidence moved the score to %s%%, ATS decision %s -> %s",
+             application_id, score, decision, revised)
+    return revised
+
+
 def process_resume_event(payload: dict) -> str:
     try:
         application_id = int(payload["applicationId"])
@@ -391,20 +481,8 @@ def process_resume_event(payload: dict) -> str:
         decided_now = updated[0] == "APPLIED"
 
         # The rejection email, in the same transaction, held back like a recruiter's rejection.
-        if decided_now and decision == ats.REJECTED and REJECTION_EMAIL_ENABLED:
-            cur.execute(
-                """
-                INSERT INTO outbox_events (channel, application_id, payload, deliver_after, created_at)
-                SELECT 'EMAIL', a.id,
-                       jsonb_build_object('eventId', gen_random_uuid()::text, 'toStage', 'REJECTED',
-                                          'jobTitle', j.title, 'candidateName', u.full_name,
-                                          'candidateEmail', u.email),
-                       now() + make_interval(secs => %s), now()
-                FROM applications a JOIN jobs j ON j.id = a.job_id JOIN users u ON u.id = a.candidate_id
-                WHERE a.id = %s;
-                """,
-                (REJECTION_NOTICE_DELAY.total_seconds(), application_id),
-            )
+        if decided_now and decision == ats.REJECTED:
+            queue_rejection_email(cur, application_id)
 
         # Put it on the AI worker's to-do list, in the same transaction as the score. Scoring
         # never waits for the model: that happens later, at the pace the model service allows.
@@ -643,6 +721,8 @@ def run_analysis(client, application_id: int, attempt: int) -> str:
             WHERE application_id = %s;
         """, (client.model, ai.PROMPT_VERSION, analysis.summary,
               json.dumps([s.as_dict() for s in analysis.skills]), analysis.unverified, application_id))
+        # The same transaction: the score never disagrees with the analysis it was weighed by.
+        rescore_with_evidence(cur, application_id, [s.as_dict() for s in analysis.skills])
     found = sum(s.verdict == ai.FOUND for s in analysis.skills)
     # Counts only: resume text and model output stay out of the logs (personal data).
     log.info("AI analysis of application #%s done: %s/%s skills with evidence, %s unverified, %s+%s tokens",

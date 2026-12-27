@@ -585,7 +585,7 @@ class ApplicationFlowIT {
                 appId);
         String withReasons = priya.get("/api/applications/job/" + PRIYAS_JOB).body();
         assertThat(withReasons).contains("\"atsDecision\":\"NEEDS_REVIEW\"");
-        assertThat(withReasons).contains("\"required\":{\"matched\":[\"Java\"],\"missing\":[\"AWS\"]}");
+        assertThat(withReasons).contains("\"required\":{\"matched\":[\"Java\"],\"missing\":[\"AWS\"]");
 
         // 5. Another recruiter: everything about this job looks like it does not exist.
         assertThat(otherRecruiter.get("/api/applications/job/" + PRIYAS_JOB).statusCode()).isEqualTo(404);

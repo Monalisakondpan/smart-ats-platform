@@ -142,16 +142,18 @@
           @if (app.scoreBreakdown; as breakdown) {
             <details class="reasons">
               <summary>Why this score?</summary>
+              @if (breakdown.keywordScore != null) {
+                <div class="reason-line">
+                  Keyword match {{ breakdown.keywordScore }}% → <strong>{{ app.matchScore }}%</strong> after the AI checked the evidence
+                </div>
+              }
               @for (line of reasonLines(breakdown); track line.label) {
                 <div class="reason-line">
                   <strong>{{ line.label }} ({{ line.weightPercent }}%):</strong>
                   {{ line.matched.length }} of {{ line.matched.length + line.missing.length }} found
                   <div class="tags">
-                    @for (k of line.matched; track k) {
-                      <span class="kw-hit">✓ {{ k }}</span>
-                    }
-                    @for (k of line.missing; track k) {
-                      <span class="kw-miss">✗ {{ k }}</span>
+                    @for (pill of line.pills; track pill.text) {
+                      <span [class]="'kw-' + pill.kind">{{ pill.text }}</span>
                     }
                   </div>
                 </div>

@@ -69,3 +69,48 @@ def test_the_breakdown_carries_the_weights_and_every_part():
     breakdown = jd.score_against_jd("Backend", "Docker", ["Java"], "Java").breakdown()
     assert breakdown["weights"] == jd.WEIGHTS
     assert set(breakdown) == {"weights", "required", "description", "title"}
+
+
+# ---------------------------------------------------------------- AI evidence
+BREAKDOWN = {
+    "weights": {"required": 0.7, "description": 0.2, "title": 0.1},
+    "required": {"matched": ["Java", "Docker", "Kubernetes"], "missing": ["PostgreSQL"]},
+    "description": {"matched": ["REST API"], "missing": ["AWS"]},
+    "title": {"matched": [], "missing": []},
+}
+
+
+def verdict(skill, v):
+    return {"skill": skill, "verdict": v, "evidence": "line" if v == "FOUND" else None}
+
+
+def test_checked_evidence_weighs_each_required_skill():
+    score, updated = jd.apply_ai_evidence(BREAKDOWN, [
+        verdict("Java", "FOUND"),           # keyword and proof: 1
+        verdict("Docker", "UNVERIFIED"),    # keyword, but the quote was not in the resume: 0.5
+        verdict("Kubernetes", "NOT_FOUND"), # keyword only ("want to learn"): 0
+        verdict("PostgreSQL", "FOUND"),     # proof the keyword search missed ("Postgres 15"): 1
+    ])
+    # required 2.5/4 x 0.7 + description 1/2 x 0.2, out of 0.9 (the title has no keywords)
+    assert score == round((0.7 * 2.5 / 4 + 0.2 * 0.5) / 0.9 * 100, 2)
+    assert updated["required"]["ai"] == {"Java": "FOUND", "Docker": "UNVERIFIED",
+                                         "Kubernetes": "NOT_FOUND", "PostgreSQL": "FOUND"}
+    assert updated["keyword_score"] == round((0.7 * 3 / 4 + 0.2 * 0.5) / 0.9 * 100, 2)
+    assert updated["description"] == BREAKDOWN["description"]  # only the required part changes
+
+
+def test_a_skill_the_ai_said_nothing_about_keeps_its_keyword_result():
+    score, updated = jd.apply_ai_evidence(BREAKDOWN, [verdict("java", "FOUND")])  # names match case-blind
+    assert score == updated["keyword_score"]
+    assert updated["required"]["ai"] == {"Java": "FOUND"}
+
+
+def test_no_verdicts_change_nothing():
+    score, updated = jd.apply_ai_evidence(BREAKDOWN, [])
+    assert score == updated["keyword_score"]
+
+
+def test_the_original_keyword_score_survives_a_second_analysis():
+    _, first = jd.apply_ai_evidence(BREAKDOWN, [verdict("Java", "NOT_FOUND")])
+    _, second = jd.apply_ai_evidence(first, [verdict("Java", "FOUND")])
+    assert second["keyword_score"] == first["keyword_score"]

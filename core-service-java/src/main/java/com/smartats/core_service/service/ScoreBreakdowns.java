@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Reads the score breakdown the Python scorer stores as JSON. */
@@ -13,8 +14,10 @@ public final class ScoreBreakdowns {
     private static final Logger log = LoggerFactory.getLogger(ScoreBreakdowns.class);
 
     // Tolerant on purpose: a field added by the scorer later must not break the candidate list.
+    // snake_case: the scorer writes "keyword_score"; the Java record says keywordScore.
     private static final JsonMapper JSON = JsonMapper.builder()
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
             .build();
 
     private ScoreBreakdowns() {

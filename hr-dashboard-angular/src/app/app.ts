@@ -52,6 +52,14 @@ export interface Candidate {
 export interface BreakdownPart {
   matched: string[];
   missing: string[];
+  /** Required skills only: the AI's checked verdict per skill, once it ran. */
+  ai?: Record<string, 'FOUND' | 'UNVERIFIED' | 'NOT_FOUND'> | null;
+}
+
+/** One keyword pill: its text and whether it counted (hit), half counted, or not (miss). */
+export interface KeywordPill {
+  text: string;
+  kind: 'hit' | 'half' | 'miss';
 }
 
 export interface ScoreBreakdown {
@@ -59,12 +67,15 @@ export interface ScoreBreakdown {
   required: BreakdownPart | null;
   description: BreakdownPart | null;
   title: BreakdownPart | null;
+  /** The keyword-only score, set once the AI's evidence changed it. */
+  keywordScore?: number | null;
 }
 
 /** One line of "Why this score?": a part of the job, its weight and its keywords. */
 export interface ReasonLine extends BreakdownPart {
   label: string;
   weightPercent: number;
+  pills: KeywordPill[];
 }
 
 const REASON_PARTS = [
@@ -252,7 +263,18 @@ export class App implements OnInit, OnDestroy {
       const matched = part?.matched ?? [];
       const missing = part?.missing ?? [];
       if (matched.length + missing.length === 0) continue;
-      lines.push({ label, weightPercent: Math.round((b.weights?.[key] ?? 0) * 100), matched, missing });
+      const ai = part?.ai ?? {};
+      const pills: KeywordPill[] = [
+        ...matched.map((k): KeywordPill => {
+          if (ai[k] === 'FOUND') return { text: `✓ ${k} · AI-verified`, kind: 'hit' };
+          if (ai[k] === 'UNVERIFIED') return { text: `½ ${k} · proof not in resume`, kind: 'half' };
+          if (ai[k] === 'NOT_FOUND') return { text: `✗ ${k} · named, but AI found no experience`, kind: 'miss' };
+          return { text: `✓ ${k}`, kind: 'hit' };
+        }),
+        ...missing.map((k): KeywordPill =>
+          ai[k] === 'FOUND' ? { text: `✓ ${k} · found by AI`, kind: 'hit' } : { text: `✗ ${k}`, kind: 'miss' })
+      ];
+      lines.push({ label, weightPercent: Math.round((b.weights?.[key] ?? 0) * 100), matched, missing, ai, pills });
     }
     return lines;
   }

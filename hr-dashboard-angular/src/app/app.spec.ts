@@ -152,6 +152,33 @@ describe('App', () => {
     expect(text).toContain('✓ Docker');
   });
 
+  it('shows what the AI\'s checked evidence did to the score', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([JOB], 0, 1, 10));
+    const checked = {
+      ...candidate(7, 'Rahul Verma'),
+      matchScore: 50,
+      scoreBreakdown: {
+        weights: { required: 0.7 },
+        keywordScore: 75,
+        required: {
+          matched: ['Java', 'Docker', 'Kubernetes'], missing: ['PostgreSQL'],
+          ai: { Java: 'FOUND', Docker: 'UNVERIFIED', Kubernetes: 'NOT_FOUND', PostgreSQL: 'FOUND' },
+        },
+        description: null, title: null,
+      },
+    };
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([checked]));
+    const text = await settle(fixture);
+
+    expect(text).toMatch(/Keyword match 75%\s*→\s*50%\s*after the AI checked the evidence/);
+    expect(text).toContain('✓ Java · AI-verified');
+    expect(text).toContain('½ Docker · proof not in resume');
+    expect(text).toContain('✗ Kubernetes · named, but AI found no experience');
+    expect(text).toContain('✓ PostgreSQL · found by AI');
+  });
+
   it('lets the recruiter overrule an automatic rejection, but not a rejection a person made', async () => {
     const fixture = await render();
     http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
