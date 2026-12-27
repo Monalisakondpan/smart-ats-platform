@@ -1,6 +1,8 @@
 // One place for every call to the Java service, so login rules are applied the same way everywhere.
 
 export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080/api';
+// The recruiter dashboard, linked from the header.
+export const DASHBOARD_URL = import.meta.env.VITE_DASHBOARD_URL || 'http://localhost:4200';
 
 /** An error from the server, with the HTTP status (401 = not logged in, 403, 409, ...). */
 export class ApiError extends Error {
@@ -10,6 +12,9 @@ export class ApiError extends Error {
   }
 }
 
+/** A list with nothing loaded yet, in the API's page shape. */
+export const EMPTY_PAGE = { items: [], page: 0, size: 0, totalItems: 0, totalPages: 0 };
+
 /**
  * fetch() with our two security rules built in:
  *  1. credentials: 'include'  -> the browser sends the HttpOnly login cookie
@@ -18,9 +23,6 @@ export class ApiError extends Error {
  *     (CsrfHeaderFilter) refuses changes without it.
  * Returns the parsed JSON (or null for an empty reply). Throws ApiError on any non-2xx.
  */
-/** A list with nothing loaded yet, in the API's page shape. */
-export const EMPTY_PAGE = { items: [], page: 0, size: 0, totalItems: 0, totalPages: 0 };
-
 export async function api(path, { method = 'GET', body, json } = {}) {
   const headers = {};
   if (method !== 'GET') headers['X-Requested-With'] = 'XMLHttpRequest';

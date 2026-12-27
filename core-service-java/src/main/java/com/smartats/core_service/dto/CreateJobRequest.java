@@ -9,5 +9,7 @@ import java.util.List;
 public record CreateJobRequest(
         String title,
         String description,
-        List<String> requiredSkills) {
+        List<String> requiredSkills,
+        /* The ATS pass mark, 0-100. Optional: Job.DEFAULT_PASS_MARK when left out. */
+        Integer passMark) {
 }

@@ -3,11 +3,13 @@
     <h1>Smart ATS — Recruiter Dashboard</h1>
     @if (user(); as me) {
       <div class="user-box">
-        <span class="badge">{{ me.fullName }}</span>
+        <span class="signed-in">Signed in as <strong>{{ me.fullName }}</strong></span>
         <button type="button" class="btn-logout" (click)="logout()">Log out</button>
       </div>
     } @else {
-      <span class="badge">Live Pipeline</span>
+      <a class="header-link" [href]="portalUrl" target="_blank" rel="noopener">
+        Candidate portal <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span>
+      </a>
     }
   </header>
 
@@ -42,6 +44,10 @@
           Required skills <span class="hint-inline">(comma-separated)</span>
           <input type="text" [(ngModel)]="newSkills" name="skills" placeholder="Java, React, Docker" required />
         </label>
+        <label>
+          ATS pass mark (%) <span class="hint-inline">(resumes matching this much move on by themselves)</span>
+          <input type="number" [(ngModel)]="newPassMark" name="passMark" min="0" max="100" step="1" required />
+        </label>
         <button type="submit" class="btn-primary">+ Publish Job</button>
       </form>
 
@@ -54,7 +60,7 @@
           <li [class.active]="job.id === selectedJobId()">
             <button type="button" class="job-select" [attr.aria-pressed]="job.id === selectedJobId()"
                     (click)="selectJob(job.id)">{{ job.title }}</button>
-            <div class="skills-mini">{{ job.requiredSkills.join(', ') }}</div>
+            <div class="skills-mini">{{ job.requiredSkills.join(', ') }} · pass mark {{ job.passMark }}%</div>
           </li>
         }
       </ul>
@@ -122,6 +128,9 @@
 
           <div class="tags">
             <span class="stage-pill">{{ app.stage }}</span>
+            @if (app.atsDecision; as decision) {
+              <span class="ats-pill" [class]="'ats-' + decision.toLowerCase()">{{ atsLabel(decision) }}</span>
+            }
             @if (app.rejectionShownToCandidateAt; as shownAt) {
               <span class="notice">{{ rejectionNotice(shownAt) }}</span>
             }
@@ -140,6 +149,10 @@
             }
             @if (app.stage === 'INTERVIEW') {
               <button (click)="moveStage(app.id, 'OFFER')" class="btn-offer">Send Offer</button>
+            }
+            @if (app.stage === 'REJECTED' && app.atsDecision === 'REJECTED') {
+              <!-- Only the machine's rejections can be undone; a person's rejection is final. -->
+              <button (click)="moveStage(app.id, 'SCREENING')" class="btn-step">Overrule ATS: move to Screening</button>
             }
             @if (app.stage !== 'OFFER' && app.stage !== 'REJECTED') {
               <button (click)="moveStage(app.id, 'REJECTED')" class="btn-reject">Reject</button>

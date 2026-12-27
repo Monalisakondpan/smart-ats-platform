@@ -57,6 +57,10 @@ public class JobService {
             throw ApiException.badRequest("Description is too long (max 5000 characters).");
         }
         List<String> skills = cleanSkills(request.requiredSkills());
+        int passMark = request.passMark() == null ? Job.DEFAULT_PASS_MARK : request.passMark();
+        if (passMark < 0 || passMark > 100) {
+            throw ApiException.badRequest("Pass mark must be between 0 and 100.");
+        }
 
         // A new object every time, owned by the logged-in recruiter.
         Job job = new Job();
@@ -64,6 +68,7 @@ public class JobService {
         job.setTitle(title);
         job.setDescription(description);
         job.setRequiredSkills(skills);
+        job.setPassMark(passMark);
         job.setStatus("OPEN");
         return jobRepository.save(job);
     }

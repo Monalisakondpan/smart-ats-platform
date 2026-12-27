@@ -140,6 +140,10 @@ services:
       LOG_FORMAT: json # one JSON object per log line, same field names as Java
       # Worker threads reading the scoring queue, each with its own RabbitMQ connection.
       SCORING_WORKERS: ${SCORING_WORKERS:-2}
+      # ATS decision: an automatic rejection is shown and emailed after the same delay as a
+      # recruiter's (keep it equal to core-service's). Its email goes through the outbox.
+      REJECTION_NOTICE_DELAY: ${REJECTION_NOTICE_DELAY:-48h}
+      REJECTION_EMAIL_ENABLED: "true"
       # AI analysis (Phase 5). No key = off; keyword scoring works the same either way.
       # Any OpenAI-compatible service: only these three change.
       LLM_API_KEY: ${LLM_API_KEY:-}

@@ -22,6 +22,19 @@ public final class StageRules {
 
     /** Returns the cleaned target stage, or throws a 400 error if the move is not allowed. */
     public static String requireValidTransition(String from, String to) {
+        return requireValidTransition(from, to, false);
+    }
+
+    /**
+     * The same, for an application the ATS rejected by itself: a recruiter may move such a
+     * rejection back to SCREENING (a person overrules the machine). A rejection a person made
+     * stays final.
+     */
+    public static String requireValidTransition(String from, String to, boolean rejectedByAts) {
+        if (rejectedByAts && "REJECTED".equals(from) && to != null
+                && "SCREENING".equals(to.trim().toUpperCase(Locale.ROOT))) {
+            return "SCREENING";
+        }
         if (to == null || to.isBlank()) {
             throw ApiException.badRequest("Stage is required.");
         }

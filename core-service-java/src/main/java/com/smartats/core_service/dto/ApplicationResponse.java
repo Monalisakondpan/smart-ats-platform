@@ -21,5 +21,7 @@ public record ApplicationResponse(
          * Only for REJECTED: when the candidate starts to see it (until then they see the stage before).
          * An Instant ("...Z"), so every browser shows it in its own time zone.
          */
-        Instant rejectionShownToCandidateAt) {
+        Instant rejectionShownToCandidateAt,
+        /* What the ATS decided: ADVANCED, NEEDS_REVIEW, REJECTED, OVERRIDDEN, or null before scoring. */
+        String atsDecision) {
 }

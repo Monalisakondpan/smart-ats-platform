@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
 import ai_analysis as ai
+import ats_decision as ats
 import search_index
 from dsa_matcher import CandidateRanking, calculate_match_score
 
@@ -118,6 +119,11 @@ AI_IDLE_POLL_SECONDS = 2.0
 # ---------------------------------------------------------------- resume search index
 # Local embedding model, no key needed. Off = no new resumes are indexed (search shows older ones).
 SEARCH_INDEX_ENABLED = os.getenv("SEARCH_INDEX_ENABLED", "true").lower() == "true"
+# ATS decision. An automatic rejection is told to the candidate only after the same delay Java
+# uses for a recruiter's rejection (portal and email), so both read REJECTION_NOTICE_DELAY.
+REJECTION_NOTICE_DELAY = ats.parse_duration(os.getenv("REJECTION_NOTICE_DELAY", "48h"))
+# Write the candidate's rejection email to the outbox (Java's sender delivers it). Off without a mail server.
+REJECTION_EMAIL_ENABLED = os.getenv("REJECTION_EMAIL_ENABLED", "true").lower() == "true"
 INDEX_MAX_ATTEMPTS = 3
 
 # ---------------------------------------------------------------- queues
@@ -338,33 +344,62 @@ def process_resume_event(payload: dict) -> str:
     parse_status = "DONE" if has_text else "NO_TEXT"
 
     with db_cursor() as cur:
-        cur.execute("SELECT required_skills FROM jobs WHERE id = %s;", (job_id,))
+        cur.execute("SELECT required_skills, pass_mark FROM jobs WHERE id = %s;", (job_id,))
         row = cur.fetchone()
         if row is None:
             raise PermanentError(f"Job #{job_id} not found")
-        required_skills = row[0] or []
+        required_skills, pass_mark = row[0] or [], row[1]
 
         score, matched_skills = calculate_match_score(required_skills, resume_text)
 
-        # Only move APPLIED -> SCREENING, and only when the resume had readable text.
-        # If a recruiter already moved the application, leave their decision alone.
-        # previous_stage and stage_changed_at record the move, like Java does for recruiters.
-        # (Every CASE reads the row as it was before this UPDATE, so they all agree.)
+        # The ATS decision: pass mark met -> SCREENING, far below it -> REJECTED, else a person decides.
+        decision = ats.decide(score, pass_mark, has_text, bool(required_skills))
+        new_stage = ats.NEXT_STAGE[decision]
+
+        # Only an APPLIED application is decided. If a recruiter already moved it, their decision
+        # stands (and a replayed message changes nothing). previous_stage and stage_changed_at
+        # record a move like Java does for recruiters. The CTE locks the row and keeps its old
+        # stage, so RETURNING tells us whether this update was the one that decided it.
         cur.execute(
             """
-            UPDATE applications
+            WITH old AS (SELECT stage FROM applications WHERE id = %s FOR UPDATE)
+            UPDATE applications a
             SET match_score = %s,
                 extracted_skills = %s,
                 parse_status = %s,
-                previous_stage = CASE WHEN stage = 'APPLIED' AND %s THEN stage ELSE previous_stage END,
-                stage_changed_at = CASE WHEN stage = 'APPLIED' AND %s THEN now() ELSE stage_changed_at END,
-                stage = CASE WHEN stage = 'APPLIED' AND %s THEN 'SCREENING' ELSE stage END
-            WHERE id = %s;
+                ats_decision = CASE WHEN old.stage = 'APPLIED' THEN %s ELSE a.ats_decision END,
+                previous_stage = CASE WHEN old.stage = 'APPLIED' AND %s <> 'APPLIED'
+                                      THEN old.stage ELSE a.previous_stage END,
+                stage_changed_at = CASE WHEN old.stage = 'APPLIED' AND %s <> 'APPLIED'
+                                        THEN now() ELSE a.stage_changed_at END,
+                stage = CASE WHEN old.stage = 'APPLIED' THEN %s ELSE a.stage END
+            FROM old
+            WHERE a.id = %s
+            RETURNING old.stage;
             """,
-            (score, matched_skills, parse_status, has_text, has_text, has_text, application_id),
+            (application_id, score, matched_skills, parse_status, decision,
+             new_stage, new_stage, new_stage, application_id),
         )
-        if cur.rowcount == 0:  # deleted between reading the file and saving the score
+        updated = cur.fetchone()
+        if updated is None:  # deleted between reading the file and saving the score
             raise ApplicationGone(f"Application #{application_id} was deleted")
+        decided_now = updated[0] == "APPLIED"
+
+        # The rejection email, in the same transaction, held back like a recruiter's rejection.
+        if decided_now and decision == ats.REJECTED and REJECTION_EMAIL_ENABLED:
+            cur.execute(
+                """
+                INSERT INTO outbox_events (channel, application_id, payload, deliver_after, created_at)
+                SELECT 'EMAIL', a.id,
+                       jsonb_build_object('eventId', gen_random_uuid()::text, 'toStage', 'REJECTED',
+                                          'jobTitle', j.title, 'candidateName', u.full_name,
+                                          'candidateEmail', u.email),
+                       now() + make_interval(secs => %s), now()
+                FROM applications a JOIN jobs j ON j.id = a.job_id JOIN users u ON u.id = a.candidate_id
+                WHERE a.id = %s;
+                """,
+                (REJECTION_NOTICE_DELAY.total_seconds(), application_id),
+            )
 
         # Put it on the AI worker's to-do list, in the same transaction as the score. Scoring
         # never waits for the model: that happens later, at the pace the model service allows.
@@ -380,7 +415,8 @@ def process_resume_event(payload: dict) -> str:
     with rankings_lock:
         job_rankings.setdefault(job_id, CandidateRanking()).push(score, application_id, resume_file)
 
-    log.info("Application #%s scored %s%% (%s) | matched: %s", application_id, score, parse_status, matched_skills)
+    log.info("Application #%s scored %s%% (%s) | ATS: %s | matched: %s",
+             application_id, score, parse_status, decision if decided_now else "already decided", matched_skills)
     return parse_status
 
 

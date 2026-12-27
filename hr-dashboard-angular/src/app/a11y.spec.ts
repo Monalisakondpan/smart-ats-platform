@@ -96,6 +96,19 @@ describe('Accessibility', () => {
     expect(await axeViolations(fixture.nativeElement)).toEqual([]);
   });
 
+  it('the logged-out header links to the candidate portal in a new tab', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    http.expectOne(`${API_BASE}/auth/me`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const link = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('a.header-link')!;
+    expect(link.textContent).toContain('Candidate portal');
+    expect(link.getAttribute('href')).toBe('http://localhost:5173');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
+  });
+
   it('has one main landmark, and every job-form field has a label', async () => {
     const el: HTMLElement = (await loggedInDashboard()).nativeElement;
     expect(el.querySelectorAll('main').length).toBe(1);

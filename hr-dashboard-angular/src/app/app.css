@@ -394,3 +394,19 @@
   .header-actions { flex-wrap: wrap; }
   .panel { padding: 14px; }
 }
+
+/* Header: a real link (outlined, so it does not look like the orange action buttons) and plain signed-in text */
+.header-link {
+  color: #ff8c00; border: 1px solid #ff8c00; border-radius: 999px; padding: 6px 14px;
+  font-weight: 600; font-size: 0.85rem; text-decoration: none; white-space: nowrap;
+}
+.header-link:hover { background: #ff8c00; color: #000000; }
+.signed-in { color: #d4d4d4; font-size: 0.9rem; }
+.signed-in strong { color: #ffffff; }
+
+/* ATS decision badge */
+.ats-pill{padding:3px 10px;border-radius:12px;font-size:.78rem;font-weight:700;border:1px solid}
+.ats-advanced{color:#4ade80;background:#0d2a14}
+.ats-needs_review{color:#ffb347;background:#2a1a00;border-style:dashed}
+.ats-rejected{color:#ff7b7b;background:#2a0d0d}
+.ats-overridden{color:#fff;background:#262626}

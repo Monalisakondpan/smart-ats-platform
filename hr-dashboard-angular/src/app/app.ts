@@ -1,7 +1,7 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { API_BASE, Page, User, emptyPage, errorMessage } from './api';
+import { API_BASE, PORTAL_URL, Page, User, emptyPage, errorMessage } from './api';
 import { Login } from './login';
 import { AiAnalysisPanel } from './ai-analysis';
 import { ResumeSearch } from './resume-search';
@@ -15,7 +15,19 @@ export interface Job {
   description: string;
   requiredSkills: string[];
   status: string;
+  /** The ATS pass mark (0-100): a resume matching at least this % moves on by itself. */
+  passMark: number;
 }
+
+/** What the ATS decided once the resume was scored (null = not scored yet). */
+export type AtsDecision = 'ADVANCED' | 'NEEDS_REVIEW' | 'REJECTED' | 'OVERRIDDEN';
+
+const ATS_LABELS: Record<AtsDecision, string> = {
+  ADVANCED: 'ATS: auto-advanced',
+  NEEDS_REVIEW: 'ATS: needs your review',
+  REJECTED: 'ATS: auto-rejected',
+  OVERRIDDEN: 'ATS: rejection overruled'
+};
 
 export type ParseStatus = 'PENDING' | 'DONE' | 'NO_TEXT' | 'FAILED';
 
@@ -32,6 +44,7 @@ export interface Candidate {
   appliedAt: string;
   /** Only for REJECTED: when the candidate starts to see it (an ISO time in UTC). */
   rejectionShownToCandidateAt: string | null;
+  atsDecision: AtsDecision | null;
 }
 
 const POLL_EVERY_MS = 3000;
@@ -50,6 +63,8 @@ const CANDIDATES_PER_PAGE = 20;
 })
 export class App implements OnInit, OnDestroy {
   private http = inject(HttpClient);
+  /** The candidate portal, linked from the header when logged out. */
+  readonly portalUrl = PORTAL_URL;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private pollCount = 0;
 
@@ -65,6 +80,7 @@ export class App implements OnInit, OnDestroy {
   newTitle = '';
   newDescription = '';
   newSkills = '';
+  newPassMark = 60;
 
   ngOnInit() {
     // Still logged in from before (valid cookie)? Then go straight to the dashboard.
@@ -202,13 +218,18 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  atsLabel(decision: AtsDecision): string {
+    return ATS_LABELS[decision];
+  }
+
   createJob() {
     if (!this.newTitle.trim() || !this.newSkills.trim()) return;
     // No recruiterId: the server makes the logged-in recruiter the owner.
     const payload = {
       title: this.newTitle,
       description: this.newDescription || 'Open position',
-      requiredSkills: this.newSkills.split(',').map((s) => s.trim()).filter(Boolean)
+      requiredSkills: this.newSkills.split(',').map((s) => s.trim()).filter(Boolean),
+      passMark: this.newPassMark
     };
 
     this.http.post<Job>(`${API_BASE}/jobs`, payload).subscribe({
@@ -217,6 +238,7 @@ export class App implements OnInit, OnDestroy {
         this.newTitle = '';
         this.newDescription = '';
         this.newSkills = '';
+        this.newPassMark = 60;
         this.selectJob(created.id);
       },
       error: (err) => this.handleError(err, 'Failed to create job.')

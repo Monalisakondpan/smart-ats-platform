@@ -386,6 +386,27 @@ class ApplicationServiceAccessTest {
         }
 
         @Test
+        void aRecruiterCanOverruleTheAtsAndTheRejectionEmailIsTakenBack() {
+            rahulsApplication("APPLIED", "REJECTED", Duration.ofHours(1));
+            applications.findById(100).orElseThrow().setAtsDecision("REJECTED");
+
+            ApplicationResponse back = service.updateStage(100, "SCREENING", PRIYA);
+
+            assertEquals("SCREENING", back.stage());
+            assertEquals("OVERRIDDEN", back.atsDecision());
+            verify(notifier).rejectionWithdrawn(100);
+            assertEquals("SCREENING", whatRahulSees()); // the candidate never learns of the rejection
+        }
+
+        @Test
+        void aRejectionARecruiterMadeCannotBeUndone() {
+            rahulsApplication("SCREENING", "REJECTED", Duration.ofHours(1));
+
+            assertThrows(ApiException.class, () -> service.updateStage(100, "SCREENING", PRIYA));
+            verify(notifier, never()).rejectionWithdrawn(anyInt());
+        }
+
+        @Test
         void otherStagesCarryNoNoticeTime() {
             Instant none = service.updateStage(100, "INTERVIEW", PRIYA).rejectionShownToCandidateAt();
             assertEquals(null, none);

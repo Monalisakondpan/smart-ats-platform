@@ -12,12 +12,13 @@ const NOT_LOGGED_IN = { status: 401, statusText: 'Unauthorized' };
 function page<T>(items: T[], pageNo = 0, totalItems = items.length, size = 20) {
   return { items, page: pageNo, size, totalItems, totalPages: Math.ceil(totalItems / size) };
 }
-const JOB = { id: 1, recruiterId: 1, title: 'Backend', description: 'd', requiredSkills: ['Java'], status: 'OPEN' };
+const JOB = { id: 1, recruiterId: 1, title: 'Backend', description: 'd', requiredSkills: ['Java'], status: 'OPEN', passMark: 60 };
 function candidate(id: number, name: string) {
   return {
     id, jobId: 1, candidateId: id, candidateName: name, candidateEmail: 'c@x.com',
     stage: 'APPLIED', parseStatus: 'DONE', matchScore: 75, extractedSkills: ['Java'], appliedAt: '2026-11-29T10:00:00',
     rejectionShownToCandidateAt: null as string | null,
+    atsDecision: null as string | null,
   };
 }
 
@@ -105,6 +106,59 @@ describe('App', () => {
     const text = await settle(fixture);
     expect(text).toContain('The candidate sees this from');
     expect(text).toContain('The candidate has been told.');
+  });
+
+  it('shows what the ATS decided for each candidate, and the job\'s pass mark', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([JOB], 0, 1, 10));
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([
+      { ...candidate(7, 'Rahul Verma'), stage: 'SCREENING', atsDecision: 'ADVANCED' },
+      { ...candidate(8, 'Neha Gupta'), atsDecision: 'NEEDS_REVIEW' },
+      { ...candidate(9, 'Amit Shah'), stage: 'REJECTED', atsDecision: 'REJECTED' },
+    ]));
+    const text = await settle(fixture);
+    expect(text).toContain('pass mark 60%');
+    expect(text).toContain('ATS: auto-advanced');
+    expect(text).toContain('ATS: needs your review');
+    expect(text).toContain('ATS: auto-rejected');
+  });
+
+  it('lets the recruiter overrule an automatic rejection, but not a rejection a person made', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([JOB], 0, 1, 10));
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([
+      { ...candidate(9, 'Amit Shah'), stage: 'REJECTED', atsDecision: 'REJECTED' },
+      { ...candidate(8, 'Neha Gupta'), stage: 'REJECTED', atsDecision: 'ADVANCED' },
+    ]));
+    await settle(fixture);
+    const buttons = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button'))
+      .filter((b) => b.textContent?.includes('Overrule ATS'));
+    expect(buttons.length).toBe(1); // only on Amit's card
+
+    buttons[0].click();
+    const req = http.expectOne(`${API_BASE}/applications/9/stage`);
+    expect(req.request.body).toEqual({ stage: 'SCREENING' });
+    req.flush({});
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([]));
+  });
+
+  it('sends the pass mark when posting a job', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([], 0, 0, 10));
+    await settle(fixture);
+    const app = fixture.componentInstance;
+    app.newTitle = 'Data Engineer';
+    app.newSkills = 'Python, SQL';
+    app.newPassMark = 75;
+    app.createJob();
+    const req = http.expectOne(`${API_BASE}/jobs`);
+    expect(req.request.body.passMark).toBe(75);
+    expect(req.request.body.requiredSkills).toEqual(['Python', 'SQL']);
+    req.flush({ ...JOB, id: 2, title: 'Data Engineer', passMark: 75 });
+    http.match(() => true).forEach((r) => r.flush(page([], 0, 0, 10)));
   });
 
   it('pages through candidates and keeps the rank across pages', async () => {
