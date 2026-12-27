@@ -53,6 +53,15 @@ const loggedIn = {
 };
 
 describe('Candidate portal', () => {
+  it('says it is loading, never "no open positions", until the jobs arrive', async () => {
+    fakeServer(loggedOut);
+    render(<App />);
+    expect(screen.getByRole('status').textContent).toContain('Loading open positions');
+    expect(screen.queryByText(/No open positions/)).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Open Positions (2)' })).toBeTruthy();
+    expect(screen.queryByText(/Loading open positions/)).toBeNull();
+  });
+
   it('shows the open jobs and the login form to a visitor', async () => {
     fakeServer(loggedOut);
     render(<App />);

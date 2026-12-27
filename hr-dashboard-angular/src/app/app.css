@@ -18,8 +18,8 @@
 }
 
 .topbar h1 {
-  margin: 0;
-  font-size: 1.3rem;
+  margin: 0 0 4px;
+  font-size: 1.5rem;
 }
 
 .badge {
@@ -241,9 +241,9 @@
 }
 
 .btn-step {
-  background: #000000;
-  color: #ffffff;
-  border: none;
+  background: transparent;
+  color: #ff8c00;
+  border: 1px solid #ff8c00;
   padding: 6px 12px;
   border-radius: 6px;
   cursor: pointer;
@@ -338,7 +338,7 @@
 .notice { color: #bfbfbf; font-size: 13px; font-style: italic; align-self: center; }
 
 /* AI analysis panel (a suggestion with evidence, never a decision) */
-.btn-ai { margin-top: 10px; background: #111111; color: #ff8c00; border: 1px solid #7a4300; }
+.btn-ai { margin-top: 10px; background: transparent; color: #ff8c00; border: 1px solid #ff8c00; border-radius: 6px; padding: 6px 12px; font-size: .82rem; cursor: pointer; }
 .btn-ai:hover { background: #1f1300; }
 .btn-link { background: none; border: none; padding: 0; color: #ff8c00; text-decoration: underline; cursor: pointer; }
 .ai-panel { margin-top: 10px; padding: 12px 14px; border: 1px solid #7a4300; border-radius: 8px; background: #1a1a1a; font-size: 14px; }

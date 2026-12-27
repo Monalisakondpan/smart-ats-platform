@@ -20,6 +20,8 @@ function App() {
   // undefined = still checking the login cookie | null = logged out | object = logged in
   const [user, setUser] = useState(undefined);
   const [jobPage, setJobPage] = useState(EMPTY_PAGE);
+  // Until the first answer arrives, say "Loading…", never "no open positions".
+  const [jobsLoaded, setJobsLoaded] = useState(false);
   const [selectedJob, setSelectedJob] = useState(null);
   const [myApps, setMyApps] = useState(EMPTY_PAGE);
   const [resumeFile, setResumeFile] = useState(null);
@@ -95,7 +97,8 @@ function App() {
         // Pre-select the first job on the first load only; turning pages keeps the current choice.
         setSelectedJob((current) => current ?? data.items[0] ?? null);
       })
-      .catch((err) => setStatusMsg({ type: 'error', text: err.message }));
+      .catch((err) => setStatusMsg({ type: 'error', text: err.message }))
+      .finally(() => setJobsLoaded(true));
 
   // On page load: the public job board, and "am I already logged in?" (the cookie may still be valid)
   useEffect(() => {
@@ -257,8 +260,10 @@ function App() {
     <div className="portal-container">
       <header className="portal-header">
         <div>
-          <h1>Smart ATS — Candidate Career Portal</h1>
-          <p>Browse open engineering roles and upload your PDF resume for instant skill matching</p>
+          <h1>
+            <span className="brand">Smart ATS</span> <span className="page-name">Candidate Career Portal</span>
+          </h1>
+          <p>Browse open engineering roles and apply with your PDF resume. A recruiter reviews every match.</p>
         </div>
         {user ? (
           <div className="user-box">
@@ -289,8 +294,10 @@ function App() {
       <div className="portal-grid">
         {/* Left: Open Jobs List (public, no login needed) */}
         <section className="card">
-          <h2>Open Positions ({jobPage.totalItems})</h2>
-          {jobPage.items.length === 0 ? (
+          <h2>Open Positions{jobsLoaded && ` (${jobPage.totalItems})`}</h2>
+          {!jobsLoaded ? (
+            <p className="muted" role="status">Loading open positions…</p>
+          ) : jobPage.items.length === 0 ? (
             <p className="muted">No open positions available right now.</p>
           ) : (
             <div className="jobs-stack">
@@ -340,6 +347,10 @@ function App() {
         <div className="right-stack">{rightColumn}</div>
       </div>
       </main>
+      <footer className="app-footer">
+        Smart ATS · Only the recruiter of a job you apply to sees your resume, and you can delete your
+        account and everything in it at any time.
+      </footer>
     </div>
   );
 }
