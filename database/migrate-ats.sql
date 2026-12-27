@@ -5,3 +5,6 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS pass_mark INT NOT NULL DEFAULT 60
 
 ALTER TABLE applications ADD COLUMN IF NOT EXISTS ats_decision VARCHAR(20)
     CHECK (ats_decision IN ('ADVANCED', 'NEEDS_REVIEW', 'REJECTED', 'OVERRIDDEN'));
+
+-- Step 2: scoring against the whole job description keeps its reasons.
+ALTER TABLE applications ADD COLUMN IF NOT EXISTS score_breakdown JSONB;

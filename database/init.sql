@@ -39,6 +39,9 @@ CREATE TABLE applications (
         CHECK (parse_status IN ('PENDING', 'DONE', 'NO_TEXT', 'FAILED')),
     match_score NUMERIC(5, 2) DEFAULT 0.00,
     extracted_skills TEXT[],
+    -- Why it scored so: matched and missing keywords from the required skills, the description
+    -- and the title, with the weights used (see resume-engine-python/jd_keywords.py).
+    score_breakdown JSONB,
     applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     -- The stage before the last change, and when it changed. A rejection is shown to the
     -- candidate only some time after it was made; until then they keep seeing previous_stage.

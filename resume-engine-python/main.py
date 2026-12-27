@@ -20,8 +20,9 @@ from pypdf import PdfReader
 
 import ai_analysis as ai
 import ats_decision as ats
+import jd_keywords
 import search_index
-from dsa_matcher import CandidateRanking, calculate_match_score
+from dsa_matcher import CandidateRanking
 
 # ---------------------------------------------------------------- logging
 # The request ID of the upload that is being processed. Java puts it on the RabbitMQ message;
@@ -344,16 +345,19 @@ def process_resume_event(payload: dict) -> str:
     parse_status = "DONE" if has_text else "NO_TEXT"
 
     with db_cursor() as cur:
-        cur.execute("SELECT required_skills, pass_mark FROM jobs WHERE id = %s;", (job_id,))
+        cur.execute("SELECT required_skills, pass_mark, title, description FROM jobs WHERE id = %s;", (job_id,))
         row = cur.fetchone()
         if row is None:
             raise PermanentError(f"Job #{job_id} not found")
-        required_skills, pass_mark = row[0] or [], row[1]
+        required_skills, pass_mark, title, description = row[0] or [], row[1], row[2], row[3]
 
-        score, matched_skills = calculate_match_score(required_skills, resume_text)
+        # Scored against the whole job: required skills, plus tech terms in its description and title.
+        jd = jd_keywords.score_against_jd(title, description, required_skills, resume_text)
+        score, matched_skills = jd.score, jd.required_matched
+        breakdown = json.dumps(jd.breakdown())
 
         # The ATS decision: pass mark met -> SCREENING, far below it -> REJECTED, else a person decides.
-        decision = ats.decide(score, pass_mark, has_text, bool(required_skills))
+        decision = ats.decide(score, pass_mark, has_text, jd.has_keywords)
         new_stage = ats.NEXT_STAGE[decision]
 
         # Only an APPLIED application is decided. If a recruiter already moved it, their decision
@@ -366,6 +370,7 @@ def process_resume_event(payload: dict) -> str:
             UPDATE applications a
             SET match_score = %s,
                 extracted_skills = %s,
+                score_breakdown = %s::jsonb,
                 parse_status = %s,
                 ats_decision = CASE WHEN old.stage = 'APPLIED' THEN %s ELSE a.ats_decision END,
                 previous_stage = CASE WHEN old.stage = 'APPLIED' AND %s <> 'APPLIED'
@@ -377,7 +382,7 @@ def process_resume_event(payload: dict) -> str:
             WHERE a.id = %s
             RETURNING old.stage;
             """,
-            (application_id, score, matched_skills, parse_status, decision,
+            (application_id, score, matched_skills, breakdown, parse_status, decision,
              new_stage, new_stage, new_stage, application_id),
         )
         updated = cur.fetchone()

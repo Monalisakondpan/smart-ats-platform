@@ -1,5 +1,6 @@
 """The ATS decision inside the real scoring step, against a fake database."""
 
+import json
 from contextlib import contextmanager
 
 import pytest
@@ -22,7 +23,7 @@ class FakeCursor:
 
     def fetchone(self):
         if self.last.startswith("SELECT required_skills"):
-            return (self.db["skills"], self.db["pass_mark"])
+            return (self.db["skills"], self.db["pass_mark"], self.db["title"], self.db["description"])
         if "RETURNING old.stage" in self.last:
             return None if self.db["stage"] is None else (self.db["stage"],)
         return None
@@ -30,7 +31,8 @@ class FakeCursor:
 
 @pytest.fixture
 def db(monkeypatch):
-    db = {"sql": [], "skills": SKILLS, "pass_mark": 60, "stage": "APPLIED", "text": ""}
+    db = {"sql": [], "skills": SKILLS, "pass_mark": 60, "stage": "APPLIED", "text": "",
+          "title": "Platform Engineer", "description": "Open position"}
 
     @contextmanager
     def fake_cursor():
@@ -55,24 +57,24 @@ def run(db, text):
 
 def test_a_strong_resume_is_advanced_to_screening(db):
     update, emails = run(db, "Java, Docker, Kubernetes and PostgreSQL in production.")
-    assert update[4] == ats.ADVANCED  # ats_decision
-    assert update[7] == "SCREENING"  # new stage
+    assert update[5] == ats.ADVANCED  # ats_decision
+    assert update[8] == "SCREENING"  # new stage
     assert emails == []
 
 
 def test_a_weak_resume_is_rejected_and_its_email_held_back(db, monkeypatch):
     monkeypatch.setattr(main, "REJECTION_NOTICE_DELAY", ats.parse_duration("2m"))
     update, emails = run(db, "I bake bread and paint.")
-    assert update[4] == ats.REJECTED
-    assert update[7] == "REJECTED"
+    assert update[5] == ats.REJECTED
+    assert update[8] == "REJECTED"
     assert emails == [(120.0, 9)]  # delivered after the notice delay, for this application
 
 
 def test_a_borderline_resume_waits_for_a_recruiter(db):
     db["pass_mark"] = 80
     update, emails = run(db, "Java, Docker and Kubernetes.")  # 3 of 4 = 75%, inside the review band
-    assert update[4] == ats.NEEDS_REVIEW
-    assert update[7] == "APPLIED"
+    assert update[5] == ats.NEEDS_REVIEW
+    assert update[8] == "APPLIED"
     assert emails == []
 
 
@@ -92,3 +94,24 @@ def test_a_deleted_application_is_reported_as_gone(db):
     db["stage"] = None
     with pytest.raises(main.ApplicationGone):
         run(db, "Java")
+
+
+def test_the_whole_job_description_counts_and_its_reasons_are_stored(db):
+    db["skills"] = ["Java"]
+    db["title"] = "Backend Engineer"
+    db["description"] = "You will build microservices and REST APIs, deployed with Docker on AWS."
+    update, _ = run(db, "Java developer. Built REST APIs and microservices, shipped with Docker.")
+    # required 1/1 (0.7) + description 3/4 (0.2 x 0.75) + title 0/1 (0.1 x 0) = 85
+    assert update[1] == 85.0
+    assert update[2] == ["Java"]  # extracted_skills stays: the required skills found
+    breakdown = json.loads(update[3])
+    assert breakdown["description"] == {"matched": ["REST API", "Microservices", "Docker"], "missing": ["AWS"]}
+    assert breakdown["title"] == {"matched": [], "missing": ["Backend"]}
+    assert update[5] == ats.ADVANCED
+
+
+def test_a_job_with_no_keywords_anywhere_goes_to_a_person(db):
+    db["skills"], db["title"], db["description"] = [], "Associate", "Open position"
+    update, emails = run(db, "I bake bread.")
+    assert update[5] == ats.NEEDS_REVIEW
+    assert emails == []
