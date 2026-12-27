@@ -59,14 +59,23 @@ public class AuthController {
         // that header and send a new "address" with every guess. Behind a real load balancer, set
         // server.forward-headers-strategy so Spring takes it only from that trusted proxy.
         User user = authService.login(request.email(), request.password(), http.getRemoteAddr());
+        // Each site logs in only its own kind of account, so a candidate on the dashboard (or a
+        // recruiter on the portal) is told where to go and gets no cookie at all.
+        String expected = AuthCookies.expectedRole(http);
+        if (expected != null && !expected.equals(user.getRole())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "CANDIDATE".equals(user.getRole())
+                    ? "This is the recruiter login. Candidates, please log in on the Candidate Career Portal."
+                    : "This is the candidate portal. Recruiters, please log in on the Recruiter Dashboard.");
+        }
         return loggedIn(HttpStatus.OK, user);
     }
 
-    @Operation(summary = "Log out", description = "Clears the login cookie.")
+    @Operation(summary = "Log out", description = "Clears the calling site's login cookie (X-ATS-App), or both when the request does not say which site it is.")
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout() {
+    public ResponseEntity<Void> logout(HttpServletRequest http) {
+        String[] cleared = AuthCookies.namesFor(http).stream().map(authCookies::clear).toArray(String[]::new);
         return ResponseEntity.noContent()
-                .header(HttpHeaders.SET_COOKIE, authCookies.clear())
+                .header(HttpHeaders.SET_COOKIE, cleared)
                 .build();
     }
 
@@ -83,7 +92,7 @@ public class AuthController {
         }
         accountDeletion.deleteOwnAccount(user, request.password(), http.getRemoteAddr());
         return ResponseEntity.noContent()
-                .header(HttpHeaders.SET_COOKIE, authCookies.clear())
+                .header(HttpHeaders.SET_COOKIE, authCookies.clear(AuthCookies.CANDIDATE))
                 .build();
     }
 
@@ -96,7 +105,7 @@ public class AuthController {
     private ResponseEntity<UserResponse> loggedIn(HttpStatus status, User user) {
         String token = jwtService.issue(user.getId());
         return ResponseEntity.status(status)
-                .header(HttpHeaders.SET_COOKIE, authCookies.create(token))
+                .header(HttpHeaders.SET_COOKIE, authCookies.create(token, user.getRole()))
                 .body(UserResponse.from(user));
     }
 }

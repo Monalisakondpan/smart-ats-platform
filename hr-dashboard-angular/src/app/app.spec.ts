@@ -287,6 +287,17 @@ describe('apiInterceptor', () => {
     req.flush([]);
   });
 
+  it('names the dashboard on every call, so the server uses the recruiter login', () => {
+    client.get(`${API_BASE}/jobs/mine`).subscribe();
+    client.post(`${API_BASE}/auth/logout`, {}).subscribe();
+    const read = http.expectOne(`${API_BASE}/jobs/mine`);
+    const change = http.expectOne(`${API_BASE}/auth/logout`);
+    expect(read.request.headers.get('X-ATS-App')).toBe('recruiter');
+    expect(change.request.headers.get('X-ATS-App')).toBe('recruiter');
+    read.flush([]);
+    change.flush(null);
+  });
+
   it('adds the CSRF header on changes', () => {
     client.patch(`${API_BASE}/applications/7/stage`, { stage: 'SCREENING' }).subscribe();
     const req = http.expectOne(`${API_BASE}/applications/7/stage`);

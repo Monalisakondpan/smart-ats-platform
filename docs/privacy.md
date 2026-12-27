@@ -21,7 +21,7 @@ agreements with the providers below.
 | AI suggestions and their reasons | `ai_suggestions` | The job's recruiter | Deleted with the application |
 | Queued emails (name, email, job title) | `outbox_events` | Operators (database access) | **30 days** after sending or failing, then deleted nightly (`NOTIFY_RETENTION`) |
 | Message to the scorer | RabbitMQ | Internal | Until processed. Ids and a random file name only |
-| Login cookie | The browser | HttpOnly: page scripts cannot read it. It holds the user id and times, no name or email | 60 minutes |
+| Login cookie (`ats_candidate` or `ats_recruiter`, one per kind of account) | The browser | HttpOnly: page scripts cannot read it. It holds the user id and times, no name or email | 60 minutes |
 | Logs | Container output | Operators | Ids, stages and timings only: **no names or email addresses** |
 | Metrics | Prometheus | Operators | 7 days. Labels are fixed sets (stage, outcome); no user data |
 | Sent emails (test setup) | Mailpit | Anyone on this computer | Newest 5,000; cleared when Mailpit restarts |
