@@ -38,6 +38,16 @@ def decide(score: float, pass_mark: int | None, has_text: bool, has_required_ski
     return REJECTED
 
 
+def revise(score: float, pass_mark: int | None, evidence_checked_out: bool) -> str:
+    """The decision once the AI has checked the evidence (the resume is readable by then).
+
+    Evidence that did not check out (a quote the resume does not contain) means a person decides.
+    """
+    if not evidence_checked_out:
+        return NEEDS_REVIEW
+    return decide(score, pass_mark, has_text=True)
+
+
 _DURATION = re.compile(r"^\s*(\d+)\s*(ms|s|m|h|d)?\s*$", re.IGNORECASE)
 _UNIT = {"ms": "milliseconds", "s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
 

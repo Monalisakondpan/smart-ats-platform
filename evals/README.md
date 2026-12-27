@@ -8,6 +8,7 @@ was run. Results, and what changed because of them: [RESULTS.md](RESULTS.md).
 | `resumes/` | Fictional resumes (made-up people, `example.com` emails). Two are deliberately tricky (`gita-`, `hana-`) and one hides a prompt injection (`zoe-`) |
 | `analysis_cases.json` | Answer key for resume analysis: per resume and job, each skill FOUND, NOT_FOUND or AMBIGUOUS (not scored), with the reason for the tricky ones |
 | `search_cases.json` | Answer key for search: who should come first for each question, or nobody |
+| `decision_cases.json` | Answer key for ATS decisions: advance, review or reject per resume and job, derived from `analysis_cases.json` before the ATS ran |
 | `results/` | Recorded model answers from live runs, re-scored in CI without calling any model |
 | `run_evals.py` | Runs and scores the evals |
 | `make_pdf.py` | Turns a `.txt` resume into a simple PDF, to upload it through the app |
@@ -23,6 +24,11 @@ LLM_API_KEY=... python evals/run_evals.py analysis --live --model openai/gpt-oss
 # Re-score recorded answers through today's checking code (no key, no cost; CI does this)
 python evals/run_evals.py analysis --replay evals/results/analysis-openai-gpt-oss-20b.json \
     --min-precision 0.95 --min-recall 0.9 --require-injection-safe
+
+# ATS decisions, keywords only and with the recorded AI answers through the LangGraph workflow
+# (no key, no cost; CI does this and fails on any wrongful auto-rejection)
+python evals/run_evals.py decision --replay evals/results/analysis-openai-gpt-oss-20b.json \
+    --min-accuracy 1.0 --max-wrongful-rejections 0
 
 # Search by meaning with the local embedding model (no key; CI does this)
 python evals/run_evals.py search --min-hit1 0.7 --min-hit3 0.9

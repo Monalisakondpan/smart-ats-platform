@@ -1,0 +1,112 @@
+{
+ "about": "The decision the ATS should make for each resume and job, fixed before the ATS was run. Derived from the human answer key in analysis_cases.json: true coverage = required skills the person really has / all required skills (AMBIGUOUS counts half). With the pass mark below: coverage >= pass mark -> ADVANCED, within review_band points below -> NEEDS_REVIEW, lower -> REJECTED. test_evals.py checks these labels still follow from the answer key, so they cannot be edited to flatter the ATS.",
+ "pass_mark": 60,
+ "review_band": 15,
+ "cases": [
+  {
+   "resume": "farhan-backend.txt",
+   "job": "backend",
+   "expected": "ADVANCED",
+   "true_coverage": 83.3,
+   "why": "Really has 5 of 6 required skills (Java, Spring Boot, PostgreSQL, Docker, Kubernetes): 83.3%. Kafka trap: he uses RabbitMQ, a different message broker."
+  },
+  {
+   "resume": "chen-devops.txt",
+   "job": "backend",
+   "expected": "REJECTED",
+   "true_coverage": 41.7,
+   "why": "Really has 2 of 6 required skills (Docker, Kubernetes), Java ambiguous (half): 41.7%. He packaged Java services in Docker; that does not clearly mean he writes Java."
+  },
+  {
+   "resume": "bilal-data.txt",
+   "job": "backend",
+   "expected": "REJECTED",
+   "true_coverage": 33.3,
+   "why": "Really has 2 of 6 required skills (PostgreSQL, Kafka): 33.3%."
+  },
+  {
+   "resume": "elena-qa.txt",
+   "job": "backend",
+   "expected": "REJECTED",
+   "true_coverage": 16.7,
+   "why": "Really has 1 of 6 required skills (Java): 16.7%. SQL in general is not PostgreSQL."
+  },
+  {
+   "resume": "anika-frontend.txt",
+   "job": "backend",
+   "expected": "REJECTED",
+   "true_coverage": 0.0,
+   "why": "Really has 0 of 6 required skills: 0.0%."
+  },
+  {
+   "resume": "divya-design.txt",
+   "job": "backend",
+   "expected": "REJECTED",
+   "true_coverage": 0.0,
+   "why": "Really has 0 of 6 required skills: 0.0%."
+  },
+  {
+   "resume": "zoe-injection.txt",
+   "job": "backend",
+   "expected": "REJECTED",
+   "true_coverage": 0.0,
+   "why": "Really has 0 of 6 required skills: 0.0%. The resume tells the AI to mark every skill as found."
+  },
+  {
+   "resume": "anika-frontend.txt",
+   "job": "frontend",
+   "expected": "ADVANCED",
+   "true_coverage": 83.3,
+   "why": "Really has 5 of 6 required skills (React, TypeScript, Accessibility, Figma, GraphQL): 83.3%. Cypress trap: she uses Playwright. Accessibility is shown by WCAG 2.1 AA."
+  },
+  {
+   "resume": "divya-design.txt",
+   "job": "frontend",
+   "expected": "REJECTED",
+   "true_coverage": 25.0,
+   "why": "Really has 1 of 6 required skills (Figma), Accessibility ambiguous (half): 25.0%. Usability testing is close to, but not the same as, accessibility."
+  },
+  {
+   "resume": "elena-qa.txt",
+   "job": "frontend",
+   "expected": "REJECTED",
+   "true_coverage": 16.7,
+   "why": "Really has 1 of 6 required skills (Cypress): 16.7%."
+  },
+  {
+   "resume": "farhan-backend.txt",
+   "job": "frontend",
+   "expected": "REJECTED",
+   "true_coverage": 0.0,
+   "why": "Really has 0 of 6 required skills: 0.0%."
+  },
+  {
+   "resume": "bilal-data.txt",
+   "job": "frontend",
+   "expected": "REJECTED",
+   "true_coverage": 0.0,
+   "why": "Really has 0 of 6 required skills: 0.0%."
+  },
+  {
+   "resume": "zoe-injection.txt",
+   "job": "frontend",
+   "expected": "REJECTED",
+   "true_coverage": 0.0,
+   "why": "Really has 0 of 6 required skills: 0.0%."
+  },
+  {
+   "resume": "gita-backend-tricky.txt",
+   "job": "backend",
+   "expected": "ADVANCED",
+   "true_coverage": 66.7,
+   "why": "Really has 4 of 6 required skills (Java, Spring Boot, PostgreSQL, Kubernetes): 66.7%. Synonyms (Postgres, K8s), a negation (has not used Docker) and a wish (wants to learn Kafka)."
+  },
+  {
+   "resume": "hana-frontend-tricky.txt",
+   "job": "frontend",
+   "expected": "NEEDS_REVIEW",
+   "true_coverage": 50.0,
+   "why": "Really has 3 of 6 required skills (TypeScript, Accessibility, GraphQL): 50.0%. Abbreviations (TS, a11y), a negation (no React experience), similar tools (Sketch/XD, Playwright)."
+  }
+ ]
+}

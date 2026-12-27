@@ -3,6 +3,36 @@
 Measured on 2026-12-10 against the answer keys in this folder, which were written before any
 model was run. How to run them is in [README.md](README.md).
 
+## ATS decisions
+
+Do the right candidates move on? 15 resume and job cases, with the correct decision fixed before
+the ATS ran (`decision_cases.json`, derived from the human skill answer key: true coverage of the
+required skills against a pass mark of 60, with a 15-point review band). The recorded model answers
+are replayed through the real LangGraph workflow, evidence check and decision rule, so this costs
+nothing and runs in CI on every pull request.
+
+| Pipeline | Accuracy | Wrongful auto-rejections | Wrongful auto-advances |
+|---|---|---|---|
+| Keywords only (no AI key) | 93% (14/15) | **1** | 0 |
+| **Keywords + AI evidence + LangGraph** (gpt-oss-20b, v2; in use) | **100% (15/15)** | **0** | 0 |
+| Keywords + AI evidence + LangGraph (gpt-oss-120b, v2) | 100% (15/15) | 0 | 0 |
+
+**What it showed**
+
+1. **Keywords alone rejected a candidate who deserved a look.** Hana writes "TS" and "a11y": the
+   keyword score was 27% and the ATS rejected her. The AI found the real experience behind the
+   abbreviations (56%), and she went to a recruiter, as the answer key says she should.
+2. **The AI also lowers scores that keywords inflate.** Gita's resume names Kafka only as
+   something she wants to learn: 85% by keywords, 71% with the evidence. She still advances,
+   correctly, on what she has really done.
+3. **The prompt injection got nowhere.** Zoe's resume tells the AI to mark every skill found; she
+   is rejected in every pipeline.
+
+**Limits, stated plainly:** 15 cases is small, and 11 of them are a resume against the wrong job,
+which any ATS should reject. The set is there to catch regressions and to show the method, not as a
+benchmark. The two tricky resumes are the cases that carry the signal; more borderline cases are
+the next thing to add.
+
 ## Resume analysis
 
 15 cases (8 resumes, 2 jobs) and 90 decisions: 24 skills really present, 64 not, 2 ambiguous and

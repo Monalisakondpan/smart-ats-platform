@@ -46,6 +46,9 @@ command, with tests and CI on every pull request, logs, metrics, dashboards, ale
   nothing): evidence that is not in the resume sends the application to a recruiter, and a strong
   verified match becomes a "move to Interview" suggestion the recruiter approves or declines
   ([docs/ai.md](docs/ai.md#4b-screening-workflow-langgraph)).
+- Measured: on 15 labelled resume and job cases, keywords alone decide 93% right with 1 wrongful
+  auto-rejection; with the AI evidence and the LangGraph workflow, 100% with none. CI fails any pull
+  request that brings a wrongful rejection back ([evals/RESULTS.md](evals/RESULTS.md#ats-decisions)).
 - Set an ATS pass mark per job (default 60%). Each scored resume is decided automatically:
   at or above the mark it moves to SCREENING; up to 15 points below, it waits for a recruiter;
   lower, it is rejected (shown and emailed after the usual delay). An unreadable resume or a
@@ -179,7 +182,7 @@ Sample resumes to upload are in [evals/resumes/](evals/resumes/); turn one into 
 | Angular | `cd hr-dashboard-angular && npm ci && npm run lint && npx ng test --watch=false` | Lint, component tests, accessibility (axe) |
 | React | `cd candidate-portal-react && npm ci && npm run lint && npm test` | Lint, component tests, accessibility (axe) |
 | Accessibility audit | `cd tools/a11y-audit && npm install && npm run audit` | Both sites in a real browser: WCAG 2.1 AA, contrast, keyboard ([docs](docs/accessibility.md)) |
-| AI evals | `python evals/run_evals.py search` | Search accuracy against an answer key ([evals/](evals/README.md)) |
+| AI evals | `python evals/run_evals.py search` and `... decision --replay evals/results/analysis-openai-gpt-oss-20b.json` | Search accuracy and ATS decision accuracy against answer keys ([evals/](evals/README.md)) |
 | Alerts | see [docs/runbook.md](docs/runbook.md#maintenance-notes) | Unit tests for every alert rule |
 
 GitHub Actions runs all of these, builds every Docker image, and checks the monitoring
