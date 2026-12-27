@@ -45,7 +45,33 @@ export interface Candidate {
   /** Only for REJECTED: when the candidate starts to see it (an ISO time in UTC). */
   rejectionShownToCandidateAt: string | null;
   atsDecision: AtsDecision | null;
+  /** Why it scored so (null when scored before breakdowns existed). */
+  scoreBreakdown: ScoreBreakdown | null;
 }
+
+export interface BreakdownPart {
+  matched: string[];
+  missing: string[];
+}
+
+export interface ScoreBreakdown {
+  weights: Record<string, number>;
+  required: BreakdownPart | null;
+  description: BreakdownPart | null;
+  title: BreakdownPart | null;
+}
+
+/** One line of "Why this score?": a part of the job, its weight and its keywords. */
+export interface ReasonLine extends BreakdownPart {
+  label: string;
+  weightPercent: number;
+}
+
+const REASON_PARTS = [
+  ['required', 'Required skills'],
+  ['description', 'Job description'],
+  ['title', 'Job title']
+] as const;
 
 const POLL_EVERY_MS = 3000;
 const MAX_POLLS = 10;
@@ -216,6 +242,19 @@ export class App implements OnInit, OnDestroy {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
+  }
+
+  /** The parts of the job that had keywords, in order; parts with none are left out. */
+  reasonLines(b: ScoreBreakdown): ReasonLine[] {
+    const lines: ReasonLine[] = [];
+    for (const [key, label] of REASON_PARTS) {
+      const part = b[key];
+      const matched = part?.matched ?? [];
+      const missing = part?.missing ?? [];
+      if (matched.length + missing.length === 0) continue;
+      lines.push({ label, weightPercent: Math.round((b.weights?.[key] ?? 0) * 100), matched, missing });
+    }
+    return lines;
   }
 
   atsLabel(decision: AtsDecision): string {

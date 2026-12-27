@@ -579,6 +579,14 @@ class ApplicationFlowIT {
         assertThat(list.body()).contains("\"id\":" + appId);
         assertThat(priya.get("/api/applications/" + appId + "/resume").statusCode()).isEqualTo(200);
 
+        // 4b. What the Python scorer writes (decision + JSONB reasons) reaches Priya through the API.
+        jdbc.update("UPDATE applications SET ats_decision = 'NEEDS_REVIEW', score_breakdown = CAST(? AS jsonb) WHERE id = ?",
+                "{\"weights\": {\"required\": 0.7}, \"required\": {\"matched\": [\"Java\"], \"missing\": [\"AWS\"]}}",
+                appId);
+        String withReasons = priya.get("/api/applications/job/" + PRIYAS_JOB).body();
+        assertThat(withReasons).contains("\"atsDecision\":\"NEEDS_REVIEW\"");
+        assertThat(withReasons).contains("\"required\":{\"matched\":[\"Java\"],\"missing\":[\"AWS\"]}");
+
         // 5. Another recruiter: everything about this job looks like it does not exist.
         assertThat(otherRecruiter.get("/api/applications/job/" + PRIYAS_JOB).statusCode()).isEqualTo(404);
         assertThat(otherRecruiter.get("/api/applications/" + appId + "/resume").statusCode()).isEqualTo(404);
@@ -594,6 +602,9 @@ class ApplicationFlowIT {
                 .statusCode()).isEqualTo(400);
         assertThat(priya.patch("/api/applications/" + appId + "/stage", "{\"stage\":\"SCREENING\"}")
                 .statusCode()).isEqualTo(200);
+        // Java's save never touches the scorer's reasons (read-only column).
+        assertThat(jdbc.queryForObject("SELECT score_breakdown->'required'->>'missing' FROM applications WHERE id = ?",
+                String.class, appId)).isEqualTo("[\"AWS\"]");
         assertThat(stageOf(appId)).isEqualTo("SCREENING");
 
         // 8. The candidate sees the new stage, and no score (that stays with the recruiter).

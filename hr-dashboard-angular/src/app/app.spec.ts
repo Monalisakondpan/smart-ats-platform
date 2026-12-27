@@ -19,6 +19,7 @@ function candidate(id: number, name: string) {
     stage: 'APPLIED', parseStatus: 'DONE', matchScore: 75, extractedSkills: ['Java'], appliedAt: '2026-11-29T10:00:00',
     rejectionShownToCandidateAt: null as string | null,
     atsDecision: null as string | null,
+    scoreBreakdown: null as unknown,
   };
 }
 
@@ -122,6 +123,33 @@ describe('App', () => {
     expect(text).toContain('ATS: auto-advanced');
     expect(text).toContain('ATS: needs your review');
     expect(text).toContain('ATS: auto-rejected');
+  });
+
+  it('explains a score by part of the job, leaving out parts with no keywords', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`).flush(page([JOB], 0, 1, 10));
+    const explained = {
+      ...candidate(7, 'Rahul Verma'),
+      scoreBreakdown: {
+        weights: { required: 0.7, description: 0.2, title: 0.1 },
+        required: { matched: ['Java', 'Spring Boot'], missing: ['PostgreSQL'] },
+        description: { matched: ['Docker'], missing: ['AWS'] },
+        title: { matched: [], missing: [] },
+      },
+    };
+    http.expectOne(`${API_BASE}/applications/job/1?page=0&size=20`).flush(page([explained, candidate(8, 'Neha Gupta')]));
+    const text = await settle(fixture);
+    const root = fixture.nativeElement as HTMLElement;
+
+    expect(root.querySelectorAll('details.reasons').length).toBe(1); // Neha was scored before breakdowns: none
+    expect(root.querySelector('details.reasons summary')?.textContent).toContain('Why this score?');
+    expect(text).toContain('Required skills (70%):');
+    expect(text).toMatch(/2\s+of\s+3 found/);
+    expect(text).toContain('Job description (20%):');
+    expect(text).not.toContain('Job title (10%)'); // no keywords in the title: left out
+    expect(text).toContain('✗ PostgreSQL');
+    expect(text).toContain('✓ Docker');
   });
 
   it('lets the recruiter overrule an automatic rejection, but not a rejection a person made', async () => {

@@ -268,6 +268,21 @@ class ApplicationServiceAccessTest {
         }
 
         @Test
+        void theOwnerSeesWhyEachResumeScoredAsItDid() {
+            applications.findById(100).orElseThrow().setScoreBreakdown(ScoreBreakdownsTest.STORED);
+
+            ApplicationResponse rahul = service.getRankedCandidatesForJob(10, PRIYA, 0, 20).items().get(0);
+
+            assertEquals(List.of("PostgreSQL"), rahul.scoreBreakdown().required().missing());
+            assertEquals(List.of("Docker"), rahul.scoreBreakdown().description().matched());
+        }
+
+        @Test
+        void aResumeScoredBeforeBreakdownsExistedHasNone() {
+            assertEquals(null, service.getRankedCandidatesForJob(10, PRIYA, 0, 20).items().get(0).scoreBreakdown());
+        }
+
+        @Test
         void anotherRecruiterGets404AndNoDataIsEvenLoaded() {
             assertNotFound(() -> service.getRankedCandidatesForJob(10, ARJUN, 0, 20));
             verify(applications, never()).findByJobId(anyInt(), any(Pageable.class));

@@ -139,6 +139,26 @@
             }
           </div>
 
+          @if (app.scoreBreakdown; as breakdown) {
+            <details class="reasons">
+              <summary>Why this score?</summary>
+              @for (line of reasonLines(breakdown); track line.label) {
+                <div class="reason-line">
+                  <strong>{{ line.label }} ({{ line.weightPercent }}%):</strong>
+                  {{ line.matched.length }} of {{ line.matched.length + line.missing.length }} found
+                  <div class="tags">
+                    @for (k of line.matched; track k) {
+                      <span class="kw-hit">✓ {{ k }}</span>
+                    }
+                    @for (k of line.missing; track k) {
+                      <span class="kw-miss">✗ {{ k }}</span>
+                    }
+                  </div>
+                </div>
+              }
+            </details>
+          }
+
           <!-- Allowed next stages (the server checks these too) -->
           <div class="actions">
             @if (app.stage === 'APPLIED') {

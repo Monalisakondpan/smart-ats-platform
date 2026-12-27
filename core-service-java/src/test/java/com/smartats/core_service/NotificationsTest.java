@@ -319,12 +319,12 @@ class NotificationsTest {
     void csvQuotesWhatNeedsItAndDefusesFormulas() {
         ApplicationResponse app = new ApplicationResponse(1, 10, 2, "=HYPERLINK(\"http://evil\",\"Click\")",
                 "o'neil@example.com", "INTERVIEW", "DONE", new BigDecimal("87.50"), List.of("Java", "Spring, Boot"),
-                LocalDateTime.parse("2026-12-01T10:15:30.123"), null, null);
+                LocalDateTime.parse("2026-12-01T10:15:30.123"), null, null, null);
         assertThat(CandidateCsv.row(1, app)).isEqualTo(
                 "1,\"'=HYPERLINK(\"\"http://evil\"\",\"\"Click\"\")\",o'neil@example.com,INTERVIEW,87.50,DONE,"
                         + "\"Java; Spring, Boot\",2026-12-01T10:15:30\r\n");
         ApplicationResponse plain = new ApplicationResponse(2, 10, 3, "-1+2", null, "APPLIED", "PENDING", null, null,
-                null, null, null);
+                null, null, null, null);
         assertThat(CandidateCsv.row(2, plain)).isEqualTo("2,'-1+2,,APPLIED,,PENDING,,\r\n");
     }
 }

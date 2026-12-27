@@ -377,7 +377,8 @@ public class ApplicationService {
                 skills,
                 app.getAppliedAt(),
                 toInstant(rejectionShownFrom(app)),
-                app.getAtsDecision()
+                app.getAtsDecision(),
+                ScoreBreakdowns.parse(app.getScoreBreakdown())
         );
     }
 
