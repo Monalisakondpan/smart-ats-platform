@@ -34,7 +34,8 @@ command, with tests and CI on every pull request, logs, metrics, dashboards, ale
 - Resumes are scored against the whole job: its required skills (70%), plus the tech terms its
   description (20%) and title (10%) mention, read with aliases and negations ("no Kubernetes
   needed" asks for none). A part with no keywords drops out, so a job with only a skills list
-  scores as before. The matched and missing keywords of each part are saved with the score.
+  scores as before. Each candidate card has a "Why this score?" section: every part's weight,
+  how many of its keywords were found, and each matched (✓) and missing (✗) keyword.
 - Set an ATS pass mark per job (default 60%). Each scored resume is decided automatically:
   at or above the mark it moves to SCREENING; up to 15 points below, it waits for a recruiter;
   lower, it is rejected (shown and emailed after the usual delay). An unreadable resume or a

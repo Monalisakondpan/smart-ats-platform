@@ -63,6 +63,10 @@ public class Application {
     @Column(name = "ats_decision")
     private String atsDecision;
 
+    /** Why it scored so, as JSON (the Python scorer writes it; Java only reads it). */
+    @Column(name = "score_breakdown", columnDefinition = "jsonb", insertable = false, updatable = false)
+    private String scoreBreakdown;
+
     // Getters and Setters
     public Integer getId() { return id; }
     public void setId(Integer id) { this.id = id; }
@@ -82,6 +86,8 @@ public class Application {
     public String getPreviousStage() { return previousStage; }
     public void setPreviousStage(String previousStage) { this.previousStage = previousStage; }
 
+    public String getScoreBreakdown() { return scoreBreakdown; }
+    public void setScoreBreakdown(String scoreBreakdown) { this.scoreBreakdown = scoreBreakdown; }
     public String getAtsDecision() { return atsDecision; }
     public void setAtsDecision(String atsDecision) { this.atsDecision = atsDecision; }
     public LocalDateTime getStageChangedAt() { return stageChangedAt; }

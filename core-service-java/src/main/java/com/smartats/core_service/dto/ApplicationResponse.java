@@ -23,5 +23,7 @@ public record ApplicationResponse(
          */
         Instant rejectionShownToCandidateAt,
         /* What the ATS decided: ADVANCED, NEEDS_REVIEW, REJECTED, OVERRIDDEN, or null before scoring. */
-        String atsDecision) {
+        String atsDecision,
+        /* Matched and missing keywords per part of the job; null if scored before this existed. */
+        ScoreBreakdown scoreBreakdown) {
 }
