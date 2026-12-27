@@ -44,6 +44,20 @@ _ALIAS_GROUPS: list[list[str]] = [
     ["sql server", "mssql", "microsoft sql server"],
     ["tensorflow", "tensor flow"],
     ["scikit learn", "sklearn"],
+    ["microservices", "microservice", "micro services", "micro service"],
+    ["backend", "back end"],
+    ["frontend", "front end"],
+    ["full stack", "fullstack"],
+    ["express.js", "expressjs", "express js"],
+    ["graphql", "graph ql"],
+    ["oop", "object oriented programming", "object oriented"],
+    ["design patterns", "design pattern"],
+    ["unit testing", "unit tests", "unit test"],
+    ["llm", "llms", "large language model", "large language models"],
+    ["generative ai", "genai", "gen ai"],
+    ["embeddings", "embedding", "vector embeddings"],
+    ["data engineering", "data engineer"],
+    ["github actions", "github action"],
 ]
 
 # Skill names that are also common English words. Only these longer forms count.
@@ -86,8 +100,8 @@ def _is_negated(text: str, start: int) -> bool:
     window = text[max(0, start - 80):start]
     cut = max(window.rfind("."), window.rfind(";"))  # only look inside the current sentence
     window = window[cut + 1:]
-    if re.search(r"\bno\s*$", window):  # "No-SQL", "no sql": the word "no" belongs to the skill name
-        return False
+    if re.search(r"\bno\s*$", window) and text.startswith("sql", start):
+        return False  # "No-SQL", "no sql": the word "no" belongs to the skill name
     return bool(_NEGATION.search(window))
 
 

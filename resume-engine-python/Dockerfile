@@ -27,7 +27,7 @@ RUN python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-smal
 ENV HF_HUB_OFFLINE=1
 
 # Only the code that runs. Tests stay out of the image (CI runs them).
-COPY main.py dsa_matcher.py replay_failed.py ai_analysis.py search_index.py ats_decision.py ./
+COPY main.py dsa_matcher.py replay_failed.py ai_analysis.py search_index.py ats_decision.py jd_keywords.py ./
 
 # docker-compose mounts the SAME volume here as the Java service's /app/uploads (read-only for Python).
 # Created here too, owned by app: whichever container starts first, the volume gets the right owner.
