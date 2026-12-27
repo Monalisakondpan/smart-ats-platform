@@ -36,6 +36,12 @@ command, with tests and CI on every pull request, logs, metrics, dashboards, ale
   needed" asks for none). A part with no keywords drops out, so a job with only a skills list
   scores as before. Each candidate card has a "Why this score?" section: every part's weight,
   how many of its keywords were found, and each matched (✓) and missing (✗) keyword.
+- When the AI analysis is on, its checked evidence then weighs the required skills: a skill
+  proven by a real resume line counts fully, one whose quote was not in the resume counts half,
+  and one only named ("I'd like to learn Kubernetes") counts nothing. If no person has acted on
+  the application yet, the ATS revises its decision (a lifted rejection's email is cancelled);
+  otherwise only the score changes. The card shows the keyword score, the new score, and the
+  AI's verdict on each skill.
 - Set an ATS pass mark per job (default 60%). Each scored resume is decided automatically:
   at or above the mark it moves to SCREENING; up to 15 points below, it waits for a recruiter;
   lower, it is rejected (shown and emailed after the usual delay). An unreadable resume or a

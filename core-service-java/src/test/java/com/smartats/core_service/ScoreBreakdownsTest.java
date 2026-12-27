@@ -31,6 +31,16 @@ class ScoreBreakdownsTest {
     }
 
     @Test
+    void readsTheAiVerdictsAndTheKeywordScoreTheyChanged() {
+        ScoreBreakdown b = ScoreBreakdowns.parse("""
+                {"weights": {"required": 0.7}, "keyword_score": 100.0,
+                 "required": {"matched": ["Java"], "missing": [], "ai": {"Java": "NOT_FOUND"}}}
+                """);
+        assertEquals("NOT_FOUND", b.required().ai().get("Java"));
+        assertEquals(100.0, b.keywordScore());
+    }
+
+    @Test
     void anApplicationScoredBeforeBreakdownsExistedHasNone() {
         assertNull(ScoreBreakdowns.parse(null));
         assertNull(ScoreBreakdowns.parse("  "));

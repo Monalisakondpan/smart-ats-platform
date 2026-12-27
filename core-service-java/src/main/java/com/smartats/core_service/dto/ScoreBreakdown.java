@@ -11,9 +11,14 @@ public record ScoreBreakdown(
         Map<String, Double> weights,
         Part required,
         Part description,
-        Part title) {
+        Part title,
+        /* The keyword-only score, once the AI's evidence has changed it (null before that). */
+        Double keywordScore) {
 
-    /** The keywords of one part of the job: found in the resume, and not found. */
-    public record Part(List<String> matched, List<String> missing) {
+    /**
+     * The keywords of one part of the job: found in the resume, and not found. For the required
+     * skills, also the AI's checked verdict per skill (FOUND, UNVERIFIED, NOT_FOUND), if it ran.
+     */
+    public record Part(List<String> matched, List<String> missing, Map<String, String> ai) {
     }
 }

@@ -413,6 +413,7 @@
 .reasons{margin:8px 0;font-size:.85rem;color:#fff}
 .reasons summary{cursor:pointer;color:#ff8c00;font-weight:700}
 .reason-line{margin:6px 0}
-.kw-hit,.kw-miss{padding:2px 8px;border-radius:10px;font-size:.75rem;border:1px solid}
+.kw-hit,.kw-half,.kw-miss{padding:2px 8px;border-radius:10px;font-size:.75rem;border:1px solid}
 .kw-hit{color:#4ade80}
 .kw-miss{color:#ff7b7b;border-style:dashed}
+.kw-half{color:#ffb347}
