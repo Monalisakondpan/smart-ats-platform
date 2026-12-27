@@ -275,3 +275,50 @@ def test_a_bad_key_fails_at_once(db):
 def test_retry_waits_grow_and_are_capped():
     assert [main.retry_delay_seconds(n, None) for n in (1, 2, 3, 10)] == [30, 60, 120, 600]
     assert main.retry_delay_seconds(1, 300) == 300
+
+
+# ---------------------------------------------------------------- the screening graph's outcomes
+@pytest.fixture
+def effects(monkeypatch):
+    seen = {"rescore": [], "proposals": []}
+    monkeypatch.setattr(main, "rescore_with_evidence",
+                        lambda cur, app_id, verdicts, force_review=False: seen["rescore"].append(force_review))
+    monkeypatch.setattr(main, "propose_next_stage",
+                        lambda cur, app_id, model, reason: seen["proposals"].append((app_id, model, reason)))
+    return seen
+
+
+def test_invented_evidence_sends_the_application_to_a_person(db, effects):
+    main.run_analysis(FakeModel(answer(("Java", True, "Java 21"), ("Docker", True, "Docker"),
+                                       ("Python", True, "10 years of Python"))), 7, 1)  # not in the resume
+    assert effects == {"rescore": [True], "proposals": []}
+
+
+def test_a_strong_verified_match_becomes_a_suggestion_for_the_recruiter(db, effects):
+    model = FakeModel(answer(("Java", True, "Java 21"), ("Docker", True, "Docker"), ("Python", True, "SQL, Git")))
+    main.run_analysis(model, 9, 1)  # every quote is in the resume: 3 of 3 proven
+    assert effects["rescore"] == [False]
+    ((app_id, used_model, reason),) = effects["proposals"]
+    assert (app_id, used_model) == (9, "fake-model")
+    assert reason.startswith("100% of required skills proven")
+
+
+def test_a_partial_match_leaves_the_pass_mark_decision_alone(db, effects):
+    main.run_analysis(FakeModel(answer(("Java", True, "Java 21"), ("Docker", True, "Docker"),
+                                       ("Python", False, ""))), 7, 1)  # 2 of 3 = 67%: below 75%
+    assert effects == {"rescore": [False], "proposals": []}
+
+
+def test_the_proposal_never_moves_a_stage_and_is_made_once(monkeypatch):
+    executed = []
+
+    class Cur:
+        def execute(self, sql, params=()):
+            executed.append(" ".join(sql.split()))
+
+    main.propose_next_stage(Cur(), 9, "m", "why")
+    (sql,) = executed
+    assert sql.startswith("INSERT INTO ai_suggestions")
+    assert "ON CONFLICT DO NOTHING" in sql  # one open suggestion per application (unique index)
+    assert "a.stage IN ('APPLIED', 'SCREENING')" in sql
+    assert "UPDATE applications" not in sql

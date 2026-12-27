@@ -180,19 +180,32 @@ model.
 
 ## 4b. Screening workflow (LangGraph)
 
-`resume-engine-python/screening_graph.py` expresses the screening steps as a LangGraph state graph:
+The AI worker runs every analysis through the LangGraph state graph in
+`resume-engine-python/screening_graph.py`:
 
-- **analyse** calls the model. A transient error (rate limit, timeout) loops back to **analyse**, up to
-  3 attempts; a permanent error (bad key) goes straight to **failed**.
-- **guardrail** checks the verified evidence. All quotes verified and at least 75% of the required skills
-  found → **propose**; fewer → **no_action**.
-- Any **UNVERIFIED** quote (the model claimed something its quote does not prove) → **human_review**, which
-  pauses the run with `interrupt()` and a checkpointer. The run resumes with the reviewer's answer; anything
-  but an explicit accept ends in **no_action**.
-- **propose** only produces a suggestion. A recruiter still approves it in the dashboard (section 4).
+- **analyse**: the model reads the resume and gives its evidence for each required skill.
+- **guardrail**: every quote is checked against the resume text. A quote that is not there makes the
+  skill UNVERIFIED, never FOUND. The share of required skills proven by real quotes is the coverage.
+- Any **UNVERIFIED** quote → **human_review**: the machine does not decide on evidence that did not
+  check out. If the ATS has not been overruled or moved by a person, the application becomes
+  NEEDS_REVIEW (a lifted automatic rejection's email is cancelled).
+- At least 75% coverage → **propose**: a "move to Interview" (or "to Screening") suggestion for the
+  job's recruiter, in the same approval panel as the assistant's suggestions. The graph never changes a
+  stage; the recruiter approves (the normal, rule-checked move, which sends the interview email) or
+  declines.
+- Otherwise → **no_action**: the pass-mark decision stands.
 
-`test_screening_graph.py` covers every branch, the retry limit and the pause/resume with a fake model.
-Removing the guardrail's human-review branch makes 4 of its tests fail.
+In the same transaction, the evidence also re-weighs the score (section on ATS scoring in the README).
+
+The graph is pure (no database, no sleeping, no in-memory pause). What must survive a restart stays in
+the database, owned by the worker: retries of a failed model call (an error leaves the graph and the
+worker reschedules the analysis with growing pauses), and waiting for a person (the review and the
+suggestion live in the dashboard). An earlier version retried inside the graph and paused with
+`interrupt()` and an in-memory checkpointer; both would have been lost on a restart.
+
+`test_screening_graph.py` covers every branch and checks that model errors reach the worker untouched;
+`test_ai_analysis.py` checks what each outcome does (forced review, one suggestion), and
+`test_ats_pipeline.py` the forced-review rule.
 
 ## 5. Evals: how accurate is it?
 

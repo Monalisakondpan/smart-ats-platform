@@ -1,26 +1,34 @@
-"""AI screening workflow as a LangGraph state graph.
+"""The AI screening workflow, as a LangGraph state graph. The AI worker runs it for every analysis.
 
-    analyse ──(transient error, tries left)──> analyse        retries
-       │──(error)──────────────────────────> failed
-       └──> guardrail ──(all evidence verified, strong match)──> propose
-                     ──(any UNVERIFIED evidence)─────────────────> human_review ──(accept)──> propose
-                     │                                                         └─(reject)──> no_action
-                     └──(weak match)──────────────────────────────> no_action
+    analyse ──> guardrail ──(any evidence the resume does not contain)──> human_review
+                          ──(enough required skills proven)────────────> propose
+                          └─(otherwise)────────────────────────────────> no_action
 
-The graph never changes a candidate's stage. "propose" only produces a suggestion, which a
-recruiter must still approve in the dashboard (ADR 0002). human_review pauses the run with
-LangGraph's interrupt(); the run is resumed with the reviewer's answer.
+    analyse     the model reads the resume and names its evidence for each required skill
+    guardrail   every quote is checked against the resume text (ai_analysis.find_evidence):
+                a quote that is not there makes that skill UNVERIFIED, never FOUND
+    outcomes    HUMAN_REVIEW       the ATS must not decide on evidence that did not check out:
+                                   the application goes to a recruiter (NEEDS_REVIEW)
+                PROPOSE_INTERVIEW  a suggestion for the recruiter, who must approve it in the
+                                   dashboard (ADR 0002): the graph never changes a stage itself
+                NO_ACTION          the ATS's pass-mark decision stands
+
+The graph is pure: no database, no sleeping, no in-memory pauses. Two things a long-running
+service must survive a restart for are left to the worker, which keeps them in the database:
+retrying a failed model call (an error here propagates and the worker reschedules the analysis),
+and waiting for a person (the review and the suggestion live in the dashboard).
 """
-from typing import TypedDict
+from typing import Any, TypedDict
 
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command, interrupt
 
 import ai_analysis
 
-MAX_ATTEMPTS = 3
-STRONG_MATCH = 0.75  # share of required skills FOUND (with verified quotes) to propose an interview
+HUMAN_REVIEW = "HUMAN_REVIEW"
+PROPOSE_INTERVIEW = "PROPOSE_INTERVIEW"
+NO_ACTION = "NO_ACTION"
+
+STRONG_MATCH = 0.75  # share of required skills proven by verified quotes to propose an interview
 
 
 class ScreeningState(TypedDict, total=False):
@@ -28,86 +36,68 @@ class ScreeningState(TypedDict, total=False):
     job_description: str
     required_skills: list[str]
     resume_text: str
-    attempts: int
-    error: str | None
-    transient: bool
-    analysis: dict | None
+    analysis: Any  # ai_analysis.Analysis
+    reply: Any  # ai_analysis.LlmReply (token counts for the metrics)
     coverage: float
-    outcome: str  # PROPOSE_INTERVIEW, NO_ACTION, FAILED
+    unverified: list[str]
+    outcome: str
     reason: str
 
 
 def _analyse(client):
     def node(state: ScreeningState) -> dict:
-        attempts = state.get("attempts", 0) + 1
-        try:
-            analysis, _ = ai_analysis.analyse(client, state["job_title"], state["job_description"],
+        # The verdicts come back already checked: ai_analysis.analyse marks a quote it cannot find
+        # in the resume UNVERIFIED. Model errors propagate: the worker retries from the database.
+        analysis, reply = ai_analysis.analyse(client, state["job_title"], state["job_description"],
                                               state["required_skills"], state["resume_text"])
-        except ai_analysis.TransientLlmError as e:
-            return {"attempts": attempts, "error": str(e), "transient": True}
-        except ai_analysis.PermanentLlmError as e:
-            return {"attempts": attempts, "error": str(e), "transient": False}
-        return {"attempts": attempts, "error": None, "transient": False,
-                "analysis": {"summary": analysis.summary,
-                             "skills": [s.as_dict() for s in analysis.skills]}}
+        return {"analysis": analysis, "reply": reply}
     return node
 
 
-def _after_analyse(state: ScreeningState) -> str:
-    if state.get("error"):
-        if state.get("transient") and state["attempts"] < MAX_ATTEMPTS:
-            return "analyse"
-        return "failed"
-    return "guardrail"
-
-
 def _guardrail(state: ScreeningState) -> dict:
-    skills = state["analysis"]["skills"]
-    found = sum(s["verdict"] == ai_analysis.FOUND for s in skills)
-    return {"coverage": found / len(skills) if skills else 0.0}
+    skills = state["analysis"].skills
+    found = sum(s.verdict == ai_analysis.FOUND for s in skills)
+    return {"coverage": found / len(skills) if skills else 0.0,
+            "unverified": [s.skill for s in skills if s.verdict == ai_analysis.UNVERIFIED]}
 
 
-def _after_guardrail(state: ScreeningState) -> str:
-    if any(s["verdict"] == ai_analysis.UNVERIFIED for s in state["analysis"]["skills"]):
+def _route(state: ScreeningState) -> str:
+    if state["unverified"]:
         return "human_review"  # the model claimed something its quote does not prove
     return "propose" if state["coverage"] >= STRONG_MATCH else "no_action"
 
 
-def _human_review(state: ScreeningState) -> Command:
-    unverified = [s["skill"] for s in state["analysis"]["skills"]
-                  if s["verdict"] == ai_analysis.UNVERIFIED]
-    answer = interrupt({"question": "The AI's evidence could not be verified. Accept its analysis?",
-                        "unverified_skills": unverified})
-    if isinstance(answer, dict) and answer.get("accept") is True:
-        return Command(goto="propose", update={"reason": "reviewer accepted unverified evidence"})
-    return Command(goto="no_action", update={"reason": "reviewer rejected the analysis"})
+def _human_review(state: ScreeningState) -> dict:
+    return {"outcome": HUMAN_REVIEW,
+            "reason": "AI evidence not found in the resume for: " + ", ".join(state["unverified"])}
 
 
 def _propose(state: ScreeningState) -> dict:
-    return {"outcome": "PROPOSE_INTERVIEW",
-            "reason": state.get("reason") or f"{state['coverage']:.0%} of required skills verified"}
+    return {"outcome": PROPOSE_INTERVIEW,
+            "reason": f"{state['coverage']:.0%} of required skills proven by quotes from the resume"}
 
 
 def _no_action(state: ScreeningState) -> dict:
-    return {"outcome": "NO_ACTION",
-            "reason": state.get("reason") or f"only {state['coverage']:.0%} of required skills verified"}
+    return {"outcome": NO_ACTION,
+            "reason": f"{state['coverage']:.0%} of required skills proven by quotes from the resume"}
 
 
-def _failed(state: ScreeningState) -> dict:
-    return {"outcome": "FAILED", "reason": f"AI analysis failed after {state['attempts']} attempt(s)"}
-
-
-def build(client, checkpointer=None):
+def build(client):
     g = StateGraph(ScreeningState)
     g.add_node("analyse", _analyse(client))
     g.add_node("guardrail", _guardrail)
-    g.add_node("human_review", _human_review, destinations=("propose", "no_action"))
+    g.add_node("human_review", _human_review)
     g.add_node("propose", _propose)
     g.add_node("no_action", _no_action)
-    g.add_node("failed", _failed)
     g.add_edge(START, "analyse")
-    g.add_conditional_edges("analyse", _after_analyse, ["analyse", "guardrail", "failed"])
-    g.add_conditional_edges("guardrail", _after_guardrail, ["human_review", "propose", "no_action"])
-    for end in ("propose", "no_action", "failed"):
+    g.add_edge("analyse", "guardrail")
+    g.add_conditional_edges("guardrail", _route, ["human_review", "propose", "no_action"])
+    for end in ("human_review", "propose", "no_action"):
         g.add_edge(end, END)
-    return g.compile(checkpointer=checkpointer or InMemorySaver())
+    return g.compile()
+
+
+def screen(graph, title: str, description: str, required_skills: list[str], resume_text: str) -> ScreeningState:
+    """Runs one screening to its end. Raises the model's errors (TransientLlmError, PermanentLlmError)."""
+    return graph.invoke({"job_title": title, "job_description": description or "",
+                         "required_skills": list(required_skills or []), "resume_text": resume_text})

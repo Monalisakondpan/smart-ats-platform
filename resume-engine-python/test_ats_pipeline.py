@@ -193,3 +193,17 @@ def test_nothing_to_weigh_for_a_deleted_or_old_application(row, emails):
     cur = RescoreCursor(row)
     assert main.rescore_with_evidence(cur, 9, ALL_PROVEN) is None
     assert cur.ran("UPDATE") == []
+
+
+def test_evidence_that_did_not_check_out_takes_the_decision_away_from_the_machine(emails):
+    # The score alone would keep it advanced, but an unverified quote means a person decides.
+    cur = RescoreCursor(("SCREENING", "APPLIED", ats.ADVANCED, json.dumps(SCORED), 60))
+    assert main.rescore_with_evidence(cur, 9, ALL_PROVEN, force_review=True) == ats.NEEDS_REVIEW
+    assert cur.ran("UPDATE applications SET ats_decision")[0][-2] == "APPLIED"
+
+
+def test_a_forced_review_lifts_an_automatic_rejection_and_its_email(emails):
+    hollow = {**SCORED, "required": {"matched": [], "missing": ["Java", "Docker"]}}
+    cur = RescoreCursor(("REJECTED", "APPLIED", ats.REJECTED, json.dumps(hollow), 60))
+    assert main.rescore_with_evidence(cur, 9, NONE_PROVEN, force_review=True) == ats.NEEDS_REVIEW
+    assert emails == {"queued": [], "cancelled": [9]}
