@@ -56,6 +56,13 @@ public class Application {
     @Column(name = "stage_changed_at")
     private LocalDateTime stageChangedAt;
 
+    /**
+     * What the ATS decided once the resume was scored (the Python scorer sets it): ADVANCED,
+     * NEEDS_REVIEW or REJECTED. OVERRIDDEN = a recruiter moved an automatic rejection back.
+     */
+    @Column(name = "ats_decision")
+    private String atsDecision;
+
     // Getters and Setters
     public Integer getId() { return id; }
     public void setId(Integer id) { this.id = id; }
@@ -75,6 +82,8 @@ public class Application {
     public String getPreviousStage() { return previousStage; }
     public void setPreviousStage(String previousStage) { this.previousStage = previousStage; }
 
+    public String getAtsDecision() { return atsDecision; }
+    public void setAtsDecision(String atsDecision) { this.atsDecision = atsDecision; }
     public LocalDateTime getStageChangedAt() { return stageChangedAt; }
     public void setStageChangedAt(LocalDateTime stageChangedAt) { this.stageChangedAt = stageChangedAt; }
 

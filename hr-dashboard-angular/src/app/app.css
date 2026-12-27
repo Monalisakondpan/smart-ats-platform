@@ -403,3 +403,10 @@
 .header-link:hover { background: #ff8c00; color: #000000; }
 .signed-in { color: #d4d4d4; font-size: 0.9rem; }
 .signed-in strong { color: #ffffff; }
+
+/* ATS decision badge */
+.ats-pill{padding:3px 10px;border-radius:12px;font-size:.78rem;font-weight:700;border:1px solid}
+.ats-advanced{color:#4ade80;background:#0d2a14}
+.ats-needs_review{color:#ffb347;background:#2a1a00;border-style:dashed}
+.ats-rejected{color:#ff7b7b;background:#2a0d0d}
+.ats-overridden{color:#fff;background:#262626}

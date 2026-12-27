@@ -42,6 +42,23 @@ class StageRulesTest {
     }
 
     @Test
+    void aRecruiterMayOverruleAnAutomaticRejection() {
+        assertEquals("SCREENING", StageRules.requireValidTransition("REJECTED", " screening ", true));
+    }
+
+    @Test
+    void aRejectionByAPersonStaysFinal() {
+        assertThrows(ApiException.class, () -> StageRules.requireValidTransition("REJECTED", "SCREENING"));
+        assertThrows(ApiException.class, () -> StageRules.requireValidTransition("REJECTED", "SCREENING", false));
+    }
+
+    @Test
+    void anOverruledRejectionGoesBackToScreeningOnly() {
+        assertThrows(ApiException.class, () -> StageRules.requireValidTransition("REJECTED", "INTERVIEW", true));
+        assertThrows(ApiException.class, () -> StageRules.requireValidTransition("REJECTED", "APPLIED", true));
+    }
+
+    @Test
     void blocksMissingOrUnknownStage() {
         assertThrows(ApiException.class, () -> StageRules.requireValidTransition("APPLIED", null));
         assertThrows(ApiException.class, () -> StageRules.requireValidTransition("APPLIED", "  "));

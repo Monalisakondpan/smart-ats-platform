@@ -90,7 +90,7 @@ class AssistantToolsTest {
     @Test
     void candidateListsNeverIncludeEmailAddresses() {
         ApplicationResponse farhan = new ApplicationResponse(41898, 10, 7, "Farhan Ali", "farhan@example.com",
-                "SCREENING", "DONE", new BigDecimal("100.00"), List.of("Java"), LocalDateTime.now(), null);
+                "SCREENING", "DONE", new BigDecimal("100.00"), List.of("Java"), LocalDateTime.now(), null, null);
         when(applications.getRankedCandidatesForJob(eq(10), eq(PRIYA), eq(0), anyInt()))
                 .thenReturn(new PageResponse<>(List.of(farhan), 0, 5, 1, 1));
 

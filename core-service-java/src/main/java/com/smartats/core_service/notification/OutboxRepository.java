@@ -55,6 +55,20 @@ public class OutboxRepository {
                 .list();
     }
 
+    /**
+     * Drops a rejection email that has not been sent yet (a recruiter overruled the rejection).
+     * One already sent cannot be taken back, so only PENDING rows go.
+     */
+    public int cancelPendingRejection(int applicationId) {
+        return jdbc.sql("""
+                DELETE FROM outbox_events
+                WHERE application_id = :applicationId AND channel = 'EMAIL' AND status = 'PENDING'
+                  AND payload->>'toStage' = 'REJECTED'
+                """)
+                .param("applicationId", applicationId)
+                .update();
+    }
+
     public void markSent(long id, LocalDateTime now) {
         jdbc.sql("UPDATE outbox_events SET status = 'SENT', sent_at = :now, last_error = NULL WHERE id = :id")
                 .param("now", now).param("id", id).update();

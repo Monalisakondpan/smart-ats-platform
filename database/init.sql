@@ -20,6 +20,8 @@ CREATE TABLE jobs (
     description TEXT NOT NULL,
     required_skills TEXT[] NOT NULL,
     status VARCHAR(20) DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED')),
+    -- The ATS pass mark: a resume matching at least this % of the job moves on by itself.
+    pass_mark INT NOT NULL DEFAULT 60 CHECK (pass_mark BETWEEN 0 AND 100),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -43,6 +45,10 @@ CREATE TABLE applications (
     previous_stage VARCHAR(30)
         CHECK (previous_stage IN ('APPLIED', 'SCREENING', 'INTERVIEW', 'OFFER', 'REJECTED')),
     stage_changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    -- What the ATS decided once the resume was scored (NULL = not scored yet).
+    -- OVERRIDDEN = a recruiter moved an automatic rejection back to screening.
+    ats_decision VARCHAR(20)
+        CHECK (ats_decision IN ('ADVANCED', 'NEEDS_REVIEW', 'REJECTED', 'OVERRIDDEN')),
     UNIQUE(job_id, candidate_id)
 );
 

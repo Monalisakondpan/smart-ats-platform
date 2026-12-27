@@ -31,6 +31,11 @@ command, with tests and CI on every pull request, logs, metrics, dashboards, ale
 
 **Recruiters** (Angular dashboard, http://localhost:4200)
 - Post and close jobs; see each job's candidates ranked by match score, with the skills found.
+- Set an ATS pass mark per job (default 60%). Each scored resume is decided automatically:
+  at or above the mark it moves to SCREENING; up to 15 points below, it waits for a recruiter;
+  lower, it is rejected (shown and emailed after the usual delay). An unreadable resume or a
+  job without required skills is never rejected by the machine, and a recruiter can overrule any
+  automatic rejection, which also cancels its pending email. Each card shows the ATS decision.
 - Move candidates through APPLIED → SCREENING → INTERVIEW → OFFER, or REJECTED.
 - Read the AI's analysis of a resume: each required skill as found (with the resume line as
   evidence), not found, or unverified.

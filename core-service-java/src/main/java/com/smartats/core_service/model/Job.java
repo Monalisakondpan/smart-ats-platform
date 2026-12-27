@@ -12,6 +12,8 @@ import java.util.List;
 @Entity
 @Table(name = "jobs")
 public class Job {
+    public static final int DEFAULT_PASS_MARK = 60;
+
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -32,6 +34,10 @@ public class Job {
     @Column(nullable = false)
     private String status = "OPEN";
 
+    /** The ATS pass mark (0-100): a resume matching at least this % of the job moves on by itself. */
+    @Column(name = "pass_mark", nullable = false)
+    private Integer passMark = DEFAULT_PASS_MARK;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -51,6 +57,8 @@ public class Job {
     public List<String> getRequiredSkills() { return requiredSkills; }
     public void setRequiredSkills(List<String> requiredSkills) { this.requiredSkills = requiredSkills; }
 
+    public Integer getPassMark() { return passMark; }
+    public void setPassMark(Integer passMark) { this.passMark = passMark; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
 

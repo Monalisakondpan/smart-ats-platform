@@ -176,9 +176,16 @@ public class ApplicationService {
                 .filter(found -> ownsJob(found.getJobId(), recruiter))
                 .orElseThrow(() -> ApiException.notFound("Application not found."));
 
-        String target = StageRules.requireValidTransition(app.getStage(), nextStage);
+        boolean rejectedByAts = "REJECTED".equals(app.getAtsDecision());
+        String target = StageRules.requireValidTransition(app.getStage(), nextStage, rejectedByAts);
         log.info("Application {} moved {} -> {}", app.getId(), app.getStage(), target);
         String fromStage = app.getStage();
+        if (rejectedByAts && "REJECTED".equals(fromStage)) {
+            // A recruiter overrules the ATS: record it, and take back the rejection email that
+            // is still waiting out its notice delay, so the candidate never receives it.
+            app.setAtsDecision("OVERRIDDEN");
+            notifier.rejectionWithdrawn(app.getId());
+        }
         app.setPreviousStage(fromStage);
         app.setStageChangedAt(LocalDateTime.now(clock));
         app.setStage(target);
@@ -369,7 +376,8 @@ public class ApplicationService {
                 app.getMatchScore(),
                 skills,
                 app.getAppliedAt(),
-                toInstant(rejectionShownFrom(app))
+                toInstant(rejectionShownFrom(app)),
+                app.getAtsDecision()
         );
     }
 

@@ -84,6 +84,11 @@ public class StageChangeNotifier {
         }
     }
 
+    /** An automatic rejection was overruled: its email, if not sent yet, must never go out. */
+    public void rejectionWithdrawn(int applicationId) {
+        outbox.cancelPendingRejection(applicationId);
+    }
+
     public boolean emailEnabled() {
         return emailEnabled;
     }
