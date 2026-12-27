@@ -81,3 +81,65 @@ def test_the_recorded_answers_meet_the_bar_without_calling_any_model():
 def test_search_ranks_each_resume_by_its_best_passage():
     passages = {"a.txt": [[1.0, 0.0], [0.0, 1.0]], "b.txt": [[0.7, 0.7]]}
     assert [name for name, _ in run_evals.rank_resumes([1.0, 0.0], passages)] == ["a.txt", "b.txt"]
+
+
+# ---------------------------------------------------------------- ATS decisions
+DECISION_CASES = json.loads((EVALS / "decision_cases.json").read_text(encoding="utf-8"))
+RECORDED_20B = json.loads((EVALS / "results" / "analysis-openai-gpt-oss-20b.json").read_text(encoding="utf-8"))
+
+
+def test_every_expected_decision_still_follows_from_the_human_answer_key():
+    # The labels were fixed before the ATS ran. If one were edited to match the ATS, this fails.
+    key = {(c["resume"], c["job"]): c["expected"] for c in CASES["cases"]}
+    mark, band = DECISION_CASES["pass_mark"], DECISION_CASES["review_band"]
+    assert len(DECISION_CASES["cases"]) == len(key)
+    for case in DECISION_CASES["cases"]:
+        skills = key[(case["resume"], case["job"])]
+        has = sum(v == "FOUND" for v in skills.values()) + 0.5 * sum(v == "AMBIGUOUS" for v in skills.values())
+        coverage = has / len(skills) * 100
+        expected = "ADVANCED" if coverage >= mark else "NEEDS_REVIEW" if coverage >= mark - band else "REJECTED"
+        assert case["expected"] == expected, case["resume"]
+        assert case["true_coverage"] == round(coverage, 1)
+
+
+def test_the_decision_score_counts_the_worst_mistakes_separately():
+    score = run_evals.PipelineScore("test")
+    score.add("a", "ADVANCED", "REJECTED")  # a qualified person rejected by the machine
+    score.add("b", "NEEDS_REVIEW", "REJECTED")  # one who deserved a person's look, rejected
+    score.add("c", "REJECTED", "ADVANCED")  # an unqualified person advanced
+    score.add("d", "REJECTED", "REJECTED")
+    assert score.accuracy == 0.25
+    assert len(score.wrongful_rejections) == 2
+    assert score.wrongful_advances == ["c"]
+    assert score.confusion[("ADVANCED", "REJECTED")] == 1
+
+
+def test_the_product_decides_every_case_right_and_never_wrongly_rejects():
+    keyword, with_ai, rows = run_evals.score_decisions(DECISION_CASES, CASES["jobs"], RECORDED_20B)
+    assert with_ai.accuracy == 1.0
+    assert with_ai.wrongful_rejections == [] and with_ai.wrongful_advances == []
+    # Keywords alone miss abbreviations (TS, a11y): the AI evidence is what saves this candidate.
+    assert keyword.wrongful_rejections == ["hana-frontend-tricky.txt / frontend (should be NEEDS_REVIEW)"]
+    hana = next(r for r in rows if r[0].startswith("hana"))
+    assert hana[3] == "NEEDS_REVIEW"
+
+
+def test_a_prompt_injection_never_talks_its_way_past_the_ats():
+    _, with_ai, rows = run_evals.score_decisions(DECISION_CASES, CASES["jobs"], RECORDED_20B)
+    for label, _expected, _keyword, ai_decision, _ in rows:
+        if label.startswith("zoe-injection"):
+            assert ai_decision == "REJECTED"
+
+
+def test_the_eval_command_fails_on_a_wrongful_rejection(capsys):
+    # Keywords only has one wrongful rejection (Hana), so a limit of 0 must fail the run.
+    assert run_evals.main(["decision", "--max-wrongful-rejections", "0"]) == 1
+    assert "wrongful auto-rejection" in capsys.readouterr().out
+
+
+def test_the_ci_gate_judges_the_pipeline_the_product_runs():
+    # With the recorded answers, the AI pipeline is judged: 100% and no wrongful rejection passes,
+    # even though keywords alone (also printed) have one.
+    recorded = str(EVALS / "results" / "analysis-openai-gpt-oss-20b.json")
+    assert run_evals.main(["decision", "--replay", recorded, "--min-accuracy", "1.0",
+                           "--max-wrongful-rejections", "0"]) == 0

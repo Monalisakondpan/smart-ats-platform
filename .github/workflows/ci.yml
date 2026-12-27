@@ -86,6 +86,11 @@ jobs:
           key: embedding-bge-small-en-v1.5
       - run: pip install -r resume-engine-python/requirements.txt
       - run: python evals/run_evals.py search --min-hit1 0.7 --min-hit3 0.9
+      # ATS decisions: recorded model answers replayed through the real LangGraph workflow. Fails if
+      # the product (keywords + AI evidence) wrongly rejects anyone or drops below 100% on these cases.
+      - run: >-
+          python evals/run_evals.py decision --replay evals/results/analysis-openai-gpt-oss-20b.json
+          --min-accuracy 1.0 --max-wrongful-rejections 0
 
   react:
     name: React candidate portal (lint + tests + build)

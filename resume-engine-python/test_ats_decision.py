@@ -54,3 +54,10 @@ def test_delays_are_read_like_spring_reads_them(text, expected):
 @pytest.mark.parametrize("text", ["", "soon", "-2h", "2 weeks", None])
 def test_an_unreadable_delay_falls_back_to_the_safe_default(text):
     assert ats.parse_duration(text) == timedelta(hours=48)
+
+
+def test_after_the_ai_check_the_pass_mark_decides_unless_the_evidence_failed():
+    assert ats.revise(80, 60, evidence_checked_out=True) == ats.ADVANCED
+    assert ats.revise(10, 60, evidence_checked_out=True) == ats.REJECTED
+    assert ats.revise(80, 60, evidence_checked_out=False) == ats.NEEDS_REVIEW
+    assert ats.revise(10, 60, evidence_checked_out=False) == ats.NEEDS_REVIEW

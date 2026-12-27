@@ -383,7 +383,7 @@ def rescore_with_evidence(cur, application_id: int, verdicts: list[dict], force_
     untouched = decision in _UNTOUCHED and _UNTOUCHED[decision] == (stage, previous_stage)
     if not untouched:
         return None  # a recruiter moved or overruled it: their decision stands, only the score changed
-    revised = ats.NEEDS_REVIEW if force_review else ats.decide(score, pass_mark, has_text=True)
+    revised = ats.revise(score, pass_mark, evidence_checked_out=not force_review)
     if revised == decision:
         return None
 

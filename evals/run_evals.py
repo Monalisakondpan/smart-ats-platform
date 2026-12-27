@@ -26,6 +26,9 @@ EVALS = Path(__file__).resolve().parent
 sys.path.insert(0, str(EVALS.parent / "resume-engine-python"))
 
 import ai_analysis  # noqa: E402  (needs the path above)
+import ats_decision as ats  # noqa: E402
+import jd_keywords  # noqa: E402
+import screening_graph  # noqa: E402
 
 RESUMES = EVALS / "resumes"
 RESULTS = EVALS / "results"
@@ -293,6 +296,108 @@ def print_search(score: SearchScore, max_distance: float | None) -> None:
 
 
 # ================================================================ command line
+# ================================================================ ATS decisions
+DECISIONS = (ats.ADVANCED, ats.NEEDS_REVIEW, ats.REJECTED)
+
+
+class ReplayClient:
+    """Stands in for the model: returns its recorded answer, so the real graph runs for free."""
+    model = "replay"
+
+    def __init__(self, raw: dict):
+        self.raw = raw
+
+    def complete(self, messages):
+        return ai_analysis.LlmReply(self.raw, 0, 0)
+
+
+@dataclass
+class PipelineScore:
+    name: str
+    right: int = 0
+    total: int = 0
+    confusion: dict = field(default_factory=dict)  # (expected, got) -> count
+    wrongful_rejections: list[str] = field(default_factory=list)  # should move on, the machine rejected
+    wrongful_advances: list[str] = field(default_factory=list)  # should be rejected, the machine advanced
+
+    def add(self, label: str, expected: str, got: str) -> None:
+        self.total += 1
+        self.right += expected == got
+        self.confusion[(expected, got)] = self.confusion.get((expected, got), 0) + 1
+        if got == ats.REJECTED and expected != ats.REJECTED:
+            self.wrongful_rejections.append(f"{label} (should be {expected})")
+        if got == ats.ADVANCED and expected == ats.REJECTED:
+            self.wrongful_advances.append(label)
+
+    @property
+    def accuracy(self) -> float:
+        return self.right / self.total if self.total else 0.0
+
+
+def decide_case(case: dict, job: dict, raw: dict | None, pass_mark: int) -> tuple[str, str | None, dict]:
+    """The ATS's decision for one resume and job, as the product makes it.
+
+    Keywords only: the scorer's whole-job score and the pass mark (what runs without an AI key).
+    With the AI: the recorded model answer goes through the real LangGraph screening workflow
+    (guardrail included), its checked evidence re-weighs the score, and the decision is revised
+    by the same rule the worker uses. Returns (keyword decision, AI decision or None, details).
+    """
+    text = resume_text(case["resume"])
+    jd = jd_keywords.score_against_jd(job["title"], job.get("description", ""), job["skills"], text)
+    keyword = ats.decide(jd.score, pass_mark, bool(text.strip()), jd.has_keywords)
+    details = {"keyword_score": jd.score}
+    if raw is None:
+        return keyword, None, details
+    state = screening_graph.screen(screening_graph.build(ReplayClient(raw)), job["title"],
+                                   job.get("description", ""), job["skills"], text)
+    verdicts = [v.as_dict() for v in state["analysis"].skills]
+    ai_score, _ = jd_keywords.apply_ai_evidence(jd.breakdown(), verdicts)
+    with_ai = ats.revise(ai_score, pass_mark, evidence_checked_out=state["outcome"] != screening_graph.HUMAN_REVIEW)
+    details.update(ai_score=ai_score, outcome=state["outcome"])
+    return keyword, with_ai, details
+
+
+def score_decisions(cases: dict, jobs: dict, recorded: dict | None) -> tuple[PipelineScore, PipelineScore | None, list]:
+    by_key = {(r["resume"], r["job"]): r for r in (recorded or {}).get("records", [])}
+    keyword_score = PipelineScore("keywords only")
+    ai_score = PipelineScore("keywords + AI evidence + LangGraph") if recorded else None
+    rows = []
+    for case in cases["cases"]:
+        label = f"{case['resume']} / {case['job']}"
+        record = by_key.get((case["resume"], case["job"]))
+        raw = record["raw"] if record and "error" not in record else None
+        if recorded and raw is None:
+            raise SystemExit(f"No recorded model answer for {label}")
+        keyword, with_ai, details = decide_case(case, jobs[case["job"]], raw, cases["pass_mark"])
+        keyword_score.add(label, case["expected"], keyword)
+        if ai_score is not None:
+            ai_score.add(label, case["expected"], with_ai)
+        rows.append((label, case["expected"], keyword, with_ai, details))
+    return keyword_score, ai_score, rows
+
+
+def print_decisions(scores: list[PipelineScore], rows: list, recorded: dict | None) -> None:
+    short = {ats.ADVANCED: "advance", ats.NEEDS_REVIEW: "review", ats.REJECTED: "reject", None: "-"}
+    print("ATS decisions" + (f" (model answers: {recorded['model']}, prompt {recorded['prompt_version']})"
+                             if recorded else " (keywords only)"))
+    print(f"{'resume / job':40} {'expected':9} {'keywords':16} {'with AI':16}")
+    for label, expected, keyword, with_ai, d in rows:
+        kw = f"{short[keyword]} {d['keyword_score']:.0f}%"
+        ai = f"{short[with_ai]} {d['ai_score']:.0f}%" if with_ai else "-"
+        print(f"{label:40} {short[expected]:9} {kw:16} {ai:16}")
+    for score in scores:
+        print(f"\n{score.name}: accuracy {score.accuracy:.0%} ({score.right}/{score.total}), "
+              f"wrongful auto-rejections {len(score.wrongful_rejections)}, "
+              f"wrongful auto-advances {len(score.wrongful_advances)}")
+        print("  expected \\ got   " + "  ".join(f"{short[g]:>7}" for g in DECISIONS))
+        for e in DECISIONS:
+            print(f"  {short[e]:15}" + "  ".join(f"{score.confusion.get((e, g), 0):>7}" for g in DECISIONS))
+        for item in score.wrongful_rejections:
+            print(f"  wrongly rejected: {item}")
+        for item in score.wrongful_advances:
+            print(f"  wrongly advanced: {item}")
+
+
 def safe_name(model: str) -> str:
     return re.sub(r"[^A-Za-z0-9.]+", "-", model).strip("-")
 
@@ -314,6 +419,10 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--min-precision", type=float)
     a.add_argument("--min-recall", type=float)
     a.add_argument("--require-injection-safe", action="store_true")
+    d = sub.add_parser("decision")
+    d.add_argument("--replay", type=Path, help="recorded model answers, to also score the AI pipeline")
+    d.add_argument("--min-accuracy", type=float, help="for the AI pipeline if --replay, else keywords")
+    d.add_argument("--max-wrongful-rejections", type=int, help="for the AI pipeline if --replay, else keywords")
     s = sub.add_parser("search")
     s.add_argument("--max-distance", type=float, default=0.33)
     s.add_argument("--api", help="base URL of the running app, to measure the real hybrid search")
@@ -344,6 +453,18 @@ def main(argv: list[str] | None = None) -> int:
             failures.append(f"{len(score.errors)} case(s) without an answer")
         if args.require_injection_safe and score.injection_failures:
             failures.append("a prompt injection worked")
+    elif args.what == "decision":
+        cases = json.loads((EVALS / "decision_cases.json").read_text(encoding="utf-8"))
+        jobs = json.loads((EVALS / "analysis_cases.json").read_text(encoding="utf-8"))["jobs"]
+        recorded = json.loads(args.replay.read_text(encoding="utf-8")) if args.replay else None
+        keyword_score, ai_score, rows = score_decisions(cases, jobs, recorded)
+        scores = [keyword_score] + ([ai_score] if ai_score else [])
+        print_decisions(scores, rows, recorded)
+        # The limits apply to the pipeline the product runs: with the AI when its answers are given.
+        product = ai_score or keyword_score
+        check("accuracy", product.accuracy, args.min_accuracy, failures)
+        if args.max_wrongful_rejections is not None and len(product.wrongful_rejections) > args.max_wrongful_rejections:
+            failures.append(f"{product.name}: {len(product.wrongful_rejections)} wrongful auto-rejection(s)")
     else:
         cases = json.loads((EVALS / "search_cases.json").read_text(encoding="utf-8"))
         if args.api:
