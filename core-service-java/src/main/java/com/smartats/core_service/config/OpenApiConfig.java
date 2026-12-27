@@ -33,8 +33,9 @@ public class OpenApiConfig {
                                 REST API of the Smart ATS core service.
 
                                 **Logging in:** call `POST /api/auth/login`. The response sets an HttpOnly cookie \
-                                (`%s`) that the browser sends with every later request, including the ones made \
-                                from this page.
+                                (`%s` for recruiters, `%s` for candidates) that the browser sends with every later \
+                                request, including the ones made from this page. The two websites add `%s: recruiter` \
+                                or `%s: candidate` so each uses its own cookie; without it the recruiter cookie is tried first.
 
                                 **Changes need a header:** every POST and PATCH must carry `%s` (any value). \
                                 It is already filled in on this page.
@@ -42,11 +43,12 @@ public class OpenApiConfig {
                                 **Errors** come back as `{"error": "..."}` with the HTTP status: 400 bad input, \
                                 401 not logged in, 403 wrong role, 404 not found or not yours, 429 too many \
                                 attempts, 503 busy or a dependency is down.""".formatted(
-                                AuthCookies.NAME, CsrfHeaderFilter.HEADER)))
+                                AuthCookies.RECRUITER, AuthCookies.CANDIDATE, AuthCookies.APP_HEADER,
+                                AuthCookies.APP_HEADER, CsrfHeaderFilter.HEADER)))
                 .components(new Components().addSecuritySchemes(COOKIE_AUTH, new SecurityScheme()
                         .type(SecurityScheme.Type.APIKEY)
                         .in(SecurityScheme.In.COOKIE)
-                        .name(AuthCookies.NAME)
+                        .name(AuthCookies.RECRUITER)
                         .description("Set by POST /api/auth/login.")))
                 .addSecurityItem(new SecurityRequirement().addList(COOKIE_AUTH));
     }

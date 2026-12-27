@@ -20,6 +20,8 @@ export interface User {
  *     (JavaScript never reads that cookie; the browser just attaches it).
  *  2. X-Requested-With on every change (POST/PATCH...) -> the server's CSRF check
  *     (CsrfHeaderFilter) refuses changes without it.
+ *  3. X-ATS-App: recruiter on every call -> the server uses the recruiter login cookie, so a
+ *     candidate logged in on the career portal in the same browser never replaces this login.
  * Only requests to our own API get these; any other URL is left alone.
  */
 export const apiInterceptor: HttpInterceptorFn = (req, next) => {
@@ -30,7 +32,9 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
   return next(
     req.clone({
       withCredentials: true,
-      setHeaders: isChange ? { 'X-Requested-With': 'XMLHttpRequest' } : {},
+      setHeaders: isChange
+        ? { 'X-ATS-App': 'recruiter', 'X-Requested-With': 'XMLHttpRequest' }
+        : { 'X-ATS-App': 'recruiter' },
     })
   );
 };

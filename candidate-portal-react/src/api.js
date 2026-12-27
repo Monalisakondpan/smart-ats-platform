@@ -21,10 +21,12 @@ export const EMPTY_PAGE = { items: [], page: 0, size: 0, totalItems: 0, totalPag
  *     (JavaScript can never read that cookie; the browser just attaches it).
  *  2. X-Requested-With on every change (POST/PATCH...) -> the server's CSRF check
  *     (CsrfHeaderFilter) refuses changes without it.
+ *  3. X-ATS-App: candidate on every call -> the server uses the candidate login cookie, so a
+ *     recruiter logged in on the dashboard in the same browser is never mixed up with you.
  * Returns the parsed JSON (or null for an empty reply). Throws ApiError on any non-2xx.
  */
 export async function api(path, { method = 'GET', body, json } = {}) {
-  const headers = {};
+  const headers = { 'X-ATS-App': 'candidate' };
   if (method !== 'GET') headers['X-Requested-With'] = 'XMLHttpRequest';
 
   let payload = body; // FormData (file upload) is sent as-is; the browser sets its Content-Type

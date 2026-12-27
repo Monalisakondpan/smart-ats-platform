@@ -54,7 +54,7 @@ export function setup() {
     JSON.stringify({ email: 'loadtest-recruiter@smartats.com', password: 'LoadTest-Recruiter-1' }),
     { headers: { 'Content-Type': 'application/json', ...CHANGE } });
   if (res.status !== 200) fail(`recruiter login failed: ${res.status} ${res.body}`);
-  return { cookie: `ats_token=${res.cookies.ats_token[0].value}` };
+  return { cookie: `ats_recruiter=${res.cookies.ats_recruiter[0].value}` };
 }
 
 export function browse() {

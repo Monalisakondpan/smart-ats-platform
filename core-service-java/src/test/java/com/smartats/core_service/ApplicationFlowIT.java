@@ -200,10 +200,62 @@ class ApplicationFlowIT {
     @Test
     void logoutTellsTheBrowserToDeleteTheCookie() throws Exception {
         Session candidate = newCandidate();
+        assertThat(candidate.cookie()).startsWith(AuthCookies.CANDIDATE + "=");
+        // A request that does not name its site clears both cookies.
         HttpResponse<String> res = candidate.post("/api/auth/logout", "");
         assertThat(res.statusCode()).isEqualTo(204);
-        assertThat(res.headers().firstValue("Set-Cookie")).hasValueSatisfying(
-                cookie -> assertThat(cookie).startsWith(AuthCookies.NAME + "=").contains("Max-Age=0"));
+        assertThat(res.headers().allValues("Set-Cookie"))
+                .anySatisfy(c -> assertThat(c).startsWith(AuthCookies.CANDIDATE + "=").contains("Max-Age=0"))
+                .anySatisfy(c -> assertThat(c).startsWith(AuthCookies.RECRUITER + "=").contains("Max-Age=0"));
+    }
+
+    // ------------------------------------------------ one browser, two sites (separate logins)
+
+    @Test
+    void aCandidateAndARecruiterStayLoggedInSideBySideInOneBrowser() throws Exception {
+        Session candidate = newCandidate();
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        assertThat(priya.cookie()).startsWith(AuthCookies.RECRUITER + "=");
+        String browser = candidate.cookie() + "; " + priya.cookie(); // what a browser holding both sends
+
+        assertThat(idOf(send(fromSite("/api/auth/me", browser, "candidate")).body())).isEqualTo(candidate.userId());
+        assertThat(idOf(send(fromSite("/api/auth/me", browser, "recruiter")).body())).isEqualTo(priya.userId());
+        // A plain link (Open resume, Export CSV) sends no header: the recruiter cookie wins.
+        assertThat(idOf(send(get("/api/auth/me", browser)).body())).isEqualTo(priya.userId());
+
+        // Logging out on the portal removes only the candidate cookie.
+        HttpResponse<String> out = send(fromSitePost("/api/auth/logout", browser, "candidate"));
+        assertThat(out.statusCode()).isEqualTo(204);
+        assertThat(out.headers().allValues("Set-Cookie")).singleElement()
+                .satisfies(c -> assertThat(c).startsWith(AuthCookies.CANDIDATE + "="));
+    }
+
+    @Test
+    void eachSiteLogsInOnlyItsOwnKindOfAccount() throws Exception {
+        String email = unique("cand") + "@example.com";
+        assertThat(register("Site Check", email).statusCode()).isEqualTo(201);
+
+        HttpResponse<String> onDashboard = send(fromSiteLogin(email, "recruiter"));
+        assertThat(onDashboard.statusCode()).isEqualTo(403);
+        assertThat(onDashboard.body()).contains("Candidate Career Portal");
+        assertThat(onDashboard.headers().firstValue("Set-Cookie")).isEmpty();
+
+        HttpResponse<String> onPortal = send(fromSiteLogin(PRIYA, "candidate"));
+        assertThat(onPortal.statusCode()).isEqualTo(403);
+        assertThat(onPortal.body()).contains("Recruiter Dashboard");
+        assertThat(onPortal.headers().firstValue("Set-Cookie")).isEmpty();
+
+        assertThat(send(fromSiteLogin(email, "candidate")).statusCode()).isEqualTo(200);
+        assertThat(send(fromSiteLogin(PRIYA, "recruiter")).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void aTokenInTheOtherKindOfCookieIsIgnored() throws Exception {
+        Session priya = login(PRIYA, SEED_PASSWORD);
+        String token = priya.cookie().substring(priya.cookie().indexOf('=') + 1);
+        // A recruiter token pasted into the candidate cookie does not log anyone in.
+        assertThat(send(fromSite("/api/auth/me", AuthCookies.CANDIDATE + "=" + token, "candidate")).statusCode())
+                .isEqualTo(401);
     }
 
     @Test
@@ -296,7 +348,7 @@ class ApplicationFlowIT {
         HttpResponse<String> done = me.post("/api/auth/delete-account", "{\"password\":\"" + SEED_PASSWORD + "\"}");
         assertThat(done.statusCode()).isEqualTo(204);
         assertThat(done.headers().firstValue("Set-Cookie")).hasValueSatisfying(
-                cookie -> assertThat(cookie).startsWith(AuthCookies.NAME + "=").contains("Max-Age=0"));
+                cookie -> assertThat(cookie).startsWith(AuthCookies.CANDIDATE + "=").contains("Max-Age=0"));
 
         // Nothing left: not the user, not the application, not one row made from it, not the file.
         assertThat(jdbc.queryForObject("SELECT count(*) FROM users WHERE id = ? OR lower(email) = lower(?)",
@@ -1103,7 +1155,25 @@ class ApplicationFlowIT {
 
     private static String cookieFrom(HttpResponse<String> res) {
         String header = res.headers().firstValue("Set-Cookie").orElseThrow();
-        return header.substring(0, header.indexOf(';')); // "ats_token=..."
+        return header.substring(0, header.indexOf(';')); // "ats_candidate=..." or "ats_recruiter=..."
+    }
+
+    /** A request as one of the two websites sends it: naming itself in X-ATS-App. */
+    private HttpRequest fromSite(String path, String cookie, String app) {
+        return request(path, cookie).header(AuthCookies.APP_HEADER, app).GET().build();
+    }
+
+    private HttpRequest fromSitePost(String path, String cookie, String app) {
+        return request(path, cookie).header(AuthCookies.APP_HEADER, app)
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+    }
+
+    private HttpRequest fromSiteLogin(String email, String app) {
+        return request("/api/auth/login", null).header(AuthCookies.APP_HEADER, app)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(
+                        "{\"email\":\"" + email + "\",\"password\":\"" + SEED_PASSWORD + "\"}"))
+                .build();
     }
 
     private static int idOf(String json) {

@@ -5,6 +5,7 @@ import com.smartats.core_service.repository.UserRepository;
 import com.smartats.core_service.security.BulkheadPasswordEncoder;
 import com.smartats.core_service.security.CsrfHeaderFilter;
 import com.smartats.core_service.security.JsonErrors;
+import com.smartats.core_service.security.AuthCookies;
 import com.smartats.core_service.security.JwtCookieFilter;
 import com.smartats.core_service.security.JwtService;
 import org.springframework.beans.factory.annotation.Value;
@@ -68,7 +69,7 @@ public class SecurityConfig {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(List.of(origins));
         config.setAllowedMethods(List.of("GET", "POST", "PATCH", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Content-Type", "X-Requested-With"));
+        config.setAllowedHeaders(List.of("Content-Type", "X-Requested-With", AuthCookies.APP_HEADER));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

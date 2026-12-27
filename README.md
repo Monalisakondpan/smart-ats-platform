@@ -69,7 +69,7 @@ command, with tests and CI on every pull request, logs, metrics, dashboards, ale
   through outages ([docs/integrations.md](docs/integrations.md)).
 
 **Security**
-- Login with a JWT in an HttpOnly cookie, bcrypt passwords, CSRF header check.
+- Login with a JWT in an HttpOnly cookie (one cookie per kind of account, so a candidate and a recruiter can be logged in side by side in one browser), bcrypt passwords, CSRF header check.
 - Roles and ownership: a recruiter only ever sees their own jobs' candidates; a candidate only
   their own applications. "Not yours" answers the same 404 as "does not exist".
 - Login rate limiting, a password-hashing bulkhead, input limits everywhere, no secrets in git.

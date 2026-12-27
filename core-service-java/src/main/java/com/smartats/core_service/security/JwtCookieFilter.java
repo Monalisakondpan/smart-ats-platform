@@ -34,29 +34,46 @@ public class JwtCookieFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String token = readToken(request);
-        if (token != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            jwtService.parseUserId(token)
-                    .flatMap(userRepository::findById)
-                    .ifPresent(user -> {
-                        AuthUser principal = new AuthUser(user.getId(), user.getFullName(), user.getEmail(), user.getRole());
-                        SecurityContextHolder.getContext().setAuthentication(
-                                new UsernamePasswordAuthenticationToken(
-                                        principal, null, List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole()))));
-                        // Log lines for this request now say WHO made it (the id only, no personal data).
-                        MDC.put(RequestIdFilter.MDC_USER, String.valueOf(user.getId()));
-                    });
+        if (SecurityContextHolder.getContext().getAuthentication() == null) {
+            logInFromCookie(request);
         }
         chain.doFilter(request, response);
     }
 
-    private static String readToken(HttpServletRequest request) {
+    /**
+     * Tries the cookies this request may use (AuthCookies.namesFor) in order; the first valid one wins.
+     * A token is accepted only from the cookie its account's role belongs in, so a recruiter token
+     * copied into the candidate cookie (or the other way round) is ignored.
+     */
+    private void logInFromCookie(HttpServletRequest request) {
+        for (String name : AuthCookies.namesFor(request)) {
+            String token = readCookie(request, name);
+            if (token == null) {
+                continue;
+            }
+            var found = jwtService.parseUserId(token)
+                    .flatMap(userRepository::findById)
+                    .filter(user -> AuthCookies.nameForRole(user.getRole()).equals(name));
+            if (found.isPresent()) {
+                var user = found.get();
+                AuthUser principal = new AuthUser(user.getId(), user.getFullName(), user.getEmail(), user.getRole());
+                SecurityContextHolder.getContext().setAuthentication(
+                        new UsernamePasswordAuthenticationToken(
+                                principal, null, List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole()))));
+                // Log lines for this request now say WHO made it (the id only, no personal data).
+                MDC.put(RequestIdFilter.MDC_USER, String.valueOf(user.getId()));
+                return;
+            }
+        }
+    }
+
+    private static String readCookie(HttpServletRequest request, String name) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
             return null;
         }
         for (Cookie cookie : cookies) {
-            if (AuthCookies.NAME.equals(cookie.getName())) {
+            if (name.equals(cookie.getName())) {
                 return cookie.getValue();
             }
         }

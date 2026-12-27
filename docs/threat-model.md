@@ -17,6 +17,7 @@ Each row names a threat, the control that answers it, and where the control is t
 |---|---|---|---|
 | **S**poofing | Password guessing | bcrypt; 429 after 5 failures per account+address or 20 per address in 15 min | `LoginRateLimiter` tests, alert `PossiblePasswordGuessing` |
 | | Stolen session token via script | JWT in an HttpOnly, SameSite cookie, never readable by JavaScript | `AuthController`, API docs |
+| | One login taking over another in a shared browser | Separate `ats_candidate` and `ats_recruiter` cookies; each site names itself (`X-ATS-App`), logs in only its own kind of account, and a token is accepted only from its role's cookie | `ApplicationFlowIT` separate-login tests |
 | | Anyone registering as a recruiter | Sign-up creates candidates only; recruiters are created by an operator command | `AuthService`, README |
 | **T**ampering | Cross-site request forgery | Every POST/PATCH/DELETE needs the `X-Requested-With` header, which other sites cannot send | `SecurityConfig`, API docs test |
 | | Invalid stage moves | Server-side stage rules; the UI is never trusted | `ApplicationService` tests |

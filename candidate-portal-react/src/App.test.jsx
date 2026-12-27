@@ -141,6 +141,8 @@ describe('Candidate portal', () => {
     expect(login.method).toBe('POST');
     expect(login.headers['X-Requested-With']).toBe('XMLHttpRequest');
     expect(calls.filter((c) => c.method === 'GET').every((c) => !c.headers['X-Requested-With'])).toBe(true);
+    // Every call names the portal, so the server uses the candidate login, never a recruiter's.
+    expect(calls.every((c) => c.headers['X-ATS-App'] === 'candidate')).toBe(true);
   });
   it('a wrong password deletes nothing, and the error is announced', async () => {
     fakeServer({ ...loggedIn, '/auth/delete-account': [401, { error: 'Invalid email or password.' }] });
