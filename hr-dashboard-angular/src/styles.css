@@ -13,3 +13,35 @@ h1, h2, h3, h4 { color: #ff8c00; }
 a { color: #ff8c00; }
 input, select, textarea { background: #0a0a0a; color: #ffffff; border-color: #4d4d4d; }
 input::placeholder, textarea::placeholder { color: #a3a3a3; }
+
+/* ---- Shared look, the same as the candidate portal ---- */
+/* Header: the product name in orange, the page name in white, one line saying what the page is for */
+.brand { color: #ff8c00; }
+.page-name { margin-left: .3em; color: #ffffff; }
+.tagline { margin: 0; color: #bfbfbf; font-size: 0.9rem; }
+
+/* One style for every text box (the job form, the assistant, search, login) */
+input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="number"], textarea {
+  padding: 9px 11px; border: 1px solid #404040; border-radius: 6px; font: inherit; font-size: 0.9rem;
+}
+input[type="text"]:hover, input[type="search"]:hover, input[type="email"]:hover,
+input[type="password"]:hover, input[type="number"]:hover, textarea:hover { border-color: #737373; }
+
+/* Secondary actions: outlined orange, next to the solid orange primary buttons */
+.btn-step:hover, .btn-ai:hover, .btn-secondary:hover { background: #1f1300; }
+
+hr { border: 0; border-top: 1px solid #333333; margin: 16px 0; }
+
+.login-note { margin: 0; font-size: 0.85rem; color: #d4d4d4; }
+
+.app-footer {
+  margin-top: 32px; padding: 16px 0 8px; border-top: 1px solid #262626;
+  color: #a3a3a3; font-size: 0.8rem; text-align: center;
+}
+
+/* While a list loads */
+[role="status"].empty { font-style: normal; color: #d4d4d4; }
+.btn-secondary {
+  background: transparent; color: #e5e5e5; border: 1px solid #737373; border-radius: 6px;
+  padding: 9px 14px; font-weight: 600; cursor: pointer;
+}

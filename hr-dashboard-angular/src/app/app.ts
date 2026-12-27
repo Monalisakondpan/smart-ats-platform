@@ -113,6 +113,9 @@ export class App implements OnInit, OnDestroy {
   selectedJobId = signal<number | null>(null);
   candidatePage = signal<Page<Candidate>>(emptyPage());
   errorMessage = signal('');
+  // Until the first answer arrives, say "Loading…", never "no jobs" / "no applications".
+  jobsLoaded = signal(false);
+  candidatesLoading = signal(false);
 
   newTitle = '';
   newDescription = '';
@@ -186,11 +189,15 @@ export class App implements OnInit, OnDestroy {
           return;
         }
         this.jobPage.set(data);
+        this.jobsLoaded.set(true);
         if (data.items.length > 0 && this.selectedJobId() === null) {
           this.selectJob(data.items[0].id);
         }
       },
-      error: (err) => this.handleError(err, 'Could not load your jobs.')
+      error: (err) => {
+        this.jobsLoaded.set(true);
+        this.handleError(err, 'Could not load your jobs.');
+      }
     });
   }
 
@@ -198,6 +205,9 @@ export class App implements OnInit, OnDestroy {
     this.selectedJobId.set(jobId);
     this.errorMessage.set('');
     this.pollCount = 0;
+    // Another job's candidates must not stay on screen while this job's load.
+    this.candidatePage.set(emptyPage());
+    this.candidatesLoading.set(true);
     this.loadCandidates(jobId, 0);
   }
 
@@ -233,9 +243,13 @@ export class App implements OnInit, OnDestroy {
       next: (data) => {
         if (this.selectedJobId() !== jobId) return; // user already clicked another job
         this.candidatePage.set(data);
+        this.candidatesLoading.set(false);
         this.pollWhileScoring(jobId, data);
       },
-      error: (err) => this.handleError(err, 'Could not load candidates.')
+      error: (err) => {
+        this.candidatesLoading.set(false);
+        this.handleError(err, 'Could not load candidates.');
+      }
     });
   }
 

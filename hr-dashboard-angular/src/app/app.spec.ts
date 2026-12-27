@@ -235,6 +235,28 @@ describe('App', () => {
     expect(text).toContain('Neha Gupta');
   });
 
+  it('says it is loading, never "no jobs", until the jobs arrive', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);
+    const req = http.expectOne(`${API_BASE}/jobs/mine?page=0&size=10`);
+    let text = await settle(fixture);
+    expect(text).toContain('Loading your jobs');
+    expect(text).not.toContain('You have no open jobs yet');
+    req.flush(page([], 0, 0, 10));
+    text = await settle(fixture);
+    expect(text).not.toContain('Loading your jobs');
+    expect(text).toContain('You have no open jobs yet');
+  });
+
+  it('points a candidate on the recruiter login to the career portal', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
+    await settle(fixture);
+    const link = (fixture.nativeElement as HTMLElement).querySelector('.login-note a');
+    expect(link?.textContent).toContain('Candidate Career Portal');
+    expect(link?.getAttribute('href')).toBeTruthy();
+  });
+
   it('goes back to the login form when the session expires', async () => {
     const fixture = await render();
     http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);

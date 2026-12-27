@@ -1,6 +1,9 @@
 <div class="dashboard">
   <header class="topbar">
-    <h1>Smart ATS — Recruiter Dashboard</h1>
+    <div>
+      <h1><span class="brand">Smart ATS</span> <span class="page-name">Recruiter Dashboard</span></h1>
+      <p class="tagline">The ATS sorts every application by your pass mark. You review, overrule and decide the rest.</p>
+    </div>
     @if (user(); as me) {
       <div class="user-box">
         <span class="signed-in">Signed in as <strong>{{ me.fullName }}</strong></span>
@@ -52,7 +55,10 @@
       </form>
 
       <hr />
-      <h2>My Open Jobs ({{ jobPage().totalItems }})</h2>
+      <h2>My Open Jobs@if (jobsLoaded()) { ({{ jobPage().totalItems }})}</h2>
+      @if (!jobsLoaded()) {
+        <p class="empty" role="status">Loading your jobs…</p>
+      }
       <ul class="job-list">
         @for (job of jobPage().items; track job.id) {
           <!-- The title is the real button (keyboard + screen readers); CSS stretches its
@@ -89,8 +95,12 @@
         }
       </div>
 
-      @if (selectedJobId() === null) {
+      @if (!jobsLoaded()) {
+        <p class="empty" role="status">Loading…</p>
+      } @else if (selectedJobId() === null) {
         <p class="empty">You have no open jobs yet. Post one on the left to start receiving applications.</p>
+      } @else if (candidatesLoading()) {
+        <p class="empty" role="status">Loading candidates…</p>
       } @else if (candidatePage().items.length === 0) {
         <p class="empty">No applications yet for this job.</p>
       }
@@ -196,4 +206,7 @@
   </div>
   }
   </main>
+  <footer class="app-footer">
+    Smart ATS · You only ever see candidates for your own jobs. Every automatic rejection can be overruled, and the AI only suggests.
+  </footer>
 </div>

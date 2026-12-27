@@ -1,7 +1,7 @@
 import { Component, inject, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { API_BASE, User, errorMessage } from './api';
+import { API_BASE, PORTAL_URL, User, errorMessage } from './api';
 
 /**
  * Recruiter login. There is no sign-up here on purpose: public sign-up only creates
@@ -37,12 +37,13 @@ import { API_BASE, User, errorMessage } from './api';
         <button type="submit" class="btn-primary" [disabled]="busy()">
           {{ busy() ? 'Logging in…' : 'Log in' }}
         </button>
-        <p class="hint">Candidates: please use the Candidate Career Portal.</p>
+        <p class="login-note">Applying for a job? Use the <a [href]="portalUrl">Candidate Career Portal</a>.</p>
       </form>
     </div>
   `,
 })
 export class Login {
+  readonly portalUrl = PORTAL_URL;
   private http = inject(HttpClient);
 
   /** Fires with the recruiter once the login worked. */
