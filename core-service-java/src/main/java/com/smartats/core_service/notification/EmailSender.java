@@ -46,6 +46,33 @@ public class EmailSender {
     record Email(String subject, String body) {
     }
 
+    /** The forgot-password email. Sent straight away (not through the outbox: the link must not be stored). */
+    public void sendPasswordReset(String to, String name, String link, long minutes) {
+        if (mail == null) {
+            throw new PermanentDeliveryException("No mail server configured.");
+        }
+        if (to == null || to.isBlank() || to.contains("\n") || to.contains("\r")) {
+            throw new PermanentDeliveryException("No usable email address.");
+        }
+        Email email = writePasswordReset(oneLine(name == null ? "" : name), link, minutes);
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom(from);
+        message.setTo(to);
+        message.setSubject(email.subject());
+        message.setText(email.body());
+        mail.send(message);
+    }
+
+    Email writePasswordReset(String name, String link, long minutes) {
+        return new Email("Reset your Smart ATS password",
+                "Hello " + (name.isBlank() ? "there" : name) + ",\n\n"
+                        + "Someone asked to reset the password of your Smart ATS account. To choose a new one, "
+                        + "open this link:\n\n" + link + "\n\n"
+                        + "The link works once, for " + minutes + " minutes. Resetting your password logs you out "
+                        + "everywhere.\n\nIf you did not ask for this, ignore this email: your password stays "
+                        + "the same.\n\nSmart ATS\n");
+    }
+
     /** The wording for each stage. Package-private so tests can read it without a mail server. */
     Email write(String stage, String jobTitle, String name) {
         String hello = "Hello " + (name.isBlank() ? "there" : name) + ",\n\n";

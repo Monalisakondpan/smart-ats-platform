@@ -249,6 +249,99 @@ class ApplicationFlowIT {
         assertThat(send(fromSiteLogin(PRIYA, "recruiter")).statusCode()).isEqualTo(200);
     }
 
+    // ------------------------------------------------------------------- forgot password
+
+    @Test
+    void forgotPasswordEmailsALinkThatSetsANewPasswordAndLogsOutEverySession() throws Exception {
+        String email = unique("forgot") + "@example.com";
+        HttpResponse<String> signup = register("Forgetful Candidate", email);
+        Session old = new Session(cookieFrom(signup), idOf(signup.body()), this);
+        assertThat(old.get("/api/auth/me").statusCode()).isEqualTo(200);
+
+        HttpResponse<String> asked = askForReset(email);
+        assertThat(asked.statusCode()).isEqualTo(202);
+        String link = resetLinks(email, 1).getFirst();
+        // Candidates go back to the portal; the secret is in the #fragment, which browsers never send to servers.
+        assertThat(link).startsWith("http://localhost:5173/#reset=");
+        String token = link.substring(link.indexOf("#reset=") + 7);
+
+        // Only a hash of the secret is in the database.
+        String stored = jdbc.queryForObject("SELECT t.token_hash FROM password_reset_tokens t JOIN users u "
+                + "ON u.id = t.user_id WHERE u.email = ?", String.class, email);
+        assertThat(stored).isNotEqualTo(token).hasSize(64).doesNotContain(token);
+
+        String newPassword = randomPassword();
+        assertThat(resetPassword(token, newPassword).statusCode()).isEqualTo(204);
+
+        assertThat(old.get("/api/auth/me").statusCode()).as("old session after reset").isEqualTo(401);
+        assertThat(send(postJson("/api/auth/login", "{\"email\":\"" + email + "\",\"password\":\""
+                + SEED_PASSWORD + "\"}", null)).statusCode()).as("old password").isEqualTo(401);
+        assertThat(login(email, newPassword).get("/api/auth/me").statusCode()).isEqualTo(200);
+
+        HttpResponse<String> again = resetPassword(token, randomPassword());
+        assertThat(again.statusCode()).as("the link works once").isEqualTo(400);
+        assertThat(again.body()).contains("already used or expired");
+    }
+
+    @Test
+    void forgotPasswordGivesTheSameAnswerWhetherOrNotTheAccountExists() throws Exception {
+        String email = unique("known") + "@example.com";
+        assertThat(register("Known", email).statusCode()).isEqualTo(201);
+        HttpResponse<String> known = askForReset(email);
+        HttpResponse<String> unknown = askForReset(unique("nobody") + "@example.com");
+        assertThat(unknown.statusCode()).isEqualTo(known.statusCode()).isEqualTo(202);
+        assertThat(unknown.body()).isEqualTo(known.body());
+    }
+
+    @Test
+    void onlyTheNewestLinkWorksAndAccountsGetAtMostThreeLinksPerWindow() throws Exception {
+        String email = unique("many") + "@example.com";
+        assertThat(register("Many Links", email).statusCode()).isEqualTo(201);
+        for (int i = 0; i < 5; i++) {
+            assertThat(askForReset(email).statusCode()).isEqualTo(202);
+        }
+        List<String> links = resetLinks(email, 3);
+        Thread.sleep(1500); // give a 4th email time to arrive, if one were (wrongly) sent
+        assertThat(resetLinks(email, 3)).as("emails sent").hasSize(3);
+
+        String newest = jdbc.queryForObject("SELECT count(*) FROM password_reset_tokens t JOIN users u ON u.id = t.user_id "
+                + "WHERE u.email = ? AND t.used_at IS NULL", String.class, email);
+        assertThat(newest).as("links still usable").isEqualTo("1");
+        int ok = 0;
+        for (String link : links) {
+            if (resetPassword(link.substring(link.indexOf("#reset=") + 7), randomPassword()).statusCode() == 204) {
+                ok++;
+            }
+        }
+        assertThat(ok).as("links that worked").isEqualTo(1);
+    }
+
+    @Test
+    void anExpiredLinkOrAWeakPasswordIsRefusedAndAWeakPasswordDoesNotUseTheLink() throws Exception {
+        String email = unique("expire") + "@example.com";
+        assertThat(register("Expiring", email).statusCode()).isEqualTo(201);
+        askForReset(email);
+        String link = resetLinks(email, 1).getFirst();
+        String token = link.substring(link.indexOf("#reset=") + 7);
+
+        HttpResponse<String> weak = resetPassword(token, "short");
+        assertThat(weak.statusCode()).isEqualTo(400);
+        assertThat(weak.body()).contains("at least");
+
+        jdbc.update("UPDATE password_reset_tokens SET expires_at = now() - interval '1 minute' "
+                + "WHERE user_id = (SELECT id FROM users WHERE email = ?)", email);
+        assertThat(resetPassword(token, randomPassword()).statusCode()).as("expired").isEqualTo(400);
+        assertThat(resetPassword("not-a-real-token", randomPassword()).statusCode()).isEqualTo(400);
+    }
+
+    @Test
+    void aRecruitersResetLinkOpensTheDashboard() throws Exception {
+        String email = unique("rec") + "@smartats.com";
+        authService.createRecruiter("Resetting Recruiter", email, SEED_PASSWORD);
+        askForReset(email);
+        assertThat(resetLinks(email, 1).getFirst()).startsWith("http://localhost:4200/#reset=");
+    }
+
     @Test
     void aTokenInTheOtherKindOfCookieIsIgnored() throws Exception {
         Session priya = login(PRIYA, SEED_PASSWORD);
@@ -1180,6 +1273,44 @@ class ApplicationFlowIT {
         Matcher m = Pattern.compile("\"id\":(\\d+)").matcher(json);
         assertThat(m.find()).as("id in %s", json).isTrue();
         return Integer.parseInt(m.group(1));
+    }
+
+    private HttpResponse<String> askForReset(String email) throws Exception {
+        return send(postJson("/api/auth/forgot-password", "{\"email\":\"" + email + "\"}", null));
+    }
+
+    private HttpResponse<String> resetPassword(String token, String password) throws Exception {
+        return send(postJson("/api/auth/reset-password",
+                "{\"token\":\"" + token + "\",\"password\":\"" + password + "\"}", null));
+    }
+
+    /** The reset links emailed to this address, newest first; waits (emails go out in the background). */
+    private List<String> resetLinks(String address, int atLeast) throws Exception {
+        List<JsonNode> mails = List.of();
+        for (int i = 0; i < 50; i++) {
+            mails = mailsTo(address).stream()
+                    .filter(m -> m.path("Subject").asString("").equals("Reset your Smart ATS password")).toList();
+            if (mails.size() >= atLeast) {
+                break;
+            }
+            Thread.sleep(200);
+        }
+        List<String> links = new java.util.ArrayList<>();
+        for (JsonNode mail : mails) {
+            HttpResponse<String> res = http.send(HttpRequest.newBuilder(URI.create("http://" + MAILPIT.getHost() + ":"
+                    + MAILPIT.getMappedPort(8025) + "/api/v1/message/" + mail.path("ID").asString(""))).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            Matcher m = Pattern.compile("(http\\S+#reset=[A-Za-z0-9_-]+)").matcher(json.readTree(res.body()).path("Text").asString(""));
+            assertThat(m.find()).as("link in the reset email").isTrue();
+            links.add(m.group(1));
+        }
+        assertThat(links).as("reset emails to %s", address).hasSizeGreaterThanOrEqualTo(atLeast);
+        return links;
+    }
+
+    /** A new password made up at run time, so no password is written in the code. */
+    private static String randomPassword() {
+        return "Pw-" + UUID.randomUUID();
     }
 
     private static String unique(String prefix) {

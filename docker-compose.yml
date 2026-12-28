@@ -84,6 +84,7 @@ services:
       SPRING_MAIL_HOST: mailpit
       SPRING_MAIL_PORT: "1025"
       PORTAL_URL: http://localhost:5173
+      DASHBOARD_URL: http://localhost:4200
       # Optional webhook: every stage change is POSTed here, signed with WEBHOOK_SECRET (16+ characters).
       WEBHOOK_URL: ${WEBHOOK_URL:-}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}

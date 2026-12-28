@@ -20,6 +20,7 @@ agreements with the providers below.
 | AI analysis: summary and quotes from the resume | `ai_analyses` | The job's recruiter only, never the candidate | Deleted with the application |
 | AI suggestions and their reasons | `ai_suggestions` | The job's recruiter | Deleted with the application |
 | Queued emails (name, email, job title) | `outbox_events` | Operators (database access) | **30 days** after sending or failing, then deleted nightly (`NOTIFY_RETENTION`) |
+| Password reset links (a SHA-256 hash of the secret, never the secret) | `password_reset_tokens` | Operators (database access) | The link works once, for 30 minutes; rows are deleted after **1 day**, or with the account |
 | Message to the scorer | RabbitMQ | Internal | Until processed. Ids and a random file name only |
 | Login cookie (`ats_candidate` or `ats_recruiter`, one per kind of account) | The browser | HttpOnly: page scripts cannot read it. It holds the user id and times, no name or email | 60 minutes |
 | Logs | Container output | Operators | Ids, stages and timings only: **no names or email addresses** |

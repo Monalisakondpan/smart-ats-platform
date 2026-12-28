@@ -257,6 +257,63 @@ describe('App', () => {
     expect(link?.getAttribute('href')).toBeTruthy();
   });
 
+  it('"Forgot your password?" sends the email and shows the server\'s neutral answer', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
+    await settle(fixture);
+    const el = fixture.nativeElement as HTMLElement;
+    const forgotBtn = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Forgot your password?'));
+    forgotBtn!.click();
+    let text = await settle(fixture);
+    expect(text).toContain('Reset your password');
+    expect(el.querySelector('input[name="password"]')).toBeNull();
+
+    const input = el.querySelector('input[name="email"]') as HTMLInputElement;
+    input.value = 'priya@smartats.com';
+    input.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    const req = http.expectOne(`${API_BASE}/auth/forgot-password`);
+    expect(req.request.body).toEqual({ email: 'priya@smartats.com' });
+    req.flush({ message: 'If an account exists for that email, we have sent a link.' }, { status: 202, statusText: 'Accepted' });
+    text = await settle(fixture);
+    expect(text).toContain('If an account exists for that email, we have sent a link.');
+  });
+
+  it('a reset link opens "Choose a new password", hides the secret, then goes back to login', async () => {
+    window.history.replaceState(null, '', '/#reset=abc_DEF-123');
+    const fixture = await render();
+    // No "am I logged in?" call: a reset link always shows the reset form (http.verify proves it).
+    let text = await settle(fixture);
+    expect(text).toContain('Choose a new password');
+    expect(window.location.hash).toBe('');
+
+    const el = fixture.nativeElement as HTMLElement;
+    for (const name of ['password', 'confirm']) {
+      const input = el.querySelector(`input[name="${name}"]`) as HTMLInputElement;
+      input.value = 'new-password-1';
+      input.dispatchEvent(new Event('input'));
+    }
+    await settle(fixture);
+    (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    const req = http.expectOne(`${API_BASE}/auth/reset-password`);
+    expect(req.request.body).toEqual({ token: 'abc_DEF-123', password: 'new-password-1' });
+    req.flush(null, { status: 204, statusText: 'No Content' });
+    text = await settle(fixture);
+    expect(text).toContain('Your password has been changed');
+    expect(text).toContain('Recruiter login');
+  });
+
+  it('a reset link pasted into the already open dashboard switches to "Choose a new password"', async () => {
+    const fixture = await render();
+    http.expectOne(`${API_BASE}/auth/me`).flush({ error: 'Please log in.' }, NOT_LOGGED_IN);
+    expect(await settle(fixture)).toContain('Recruiter login');
+    window.history.replaceState(null, '', '/#reset=pasted123');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(await settle(fixture)).toContain('Choose a new password');
+    expect(window.location.hash).toBe('');
+  });
+
   it('goes back to the login form when the session expires', async () => {
     const fixture = await render();
     http.expectOne(`${API_BASE}/auth/me`).flush(RECRUITER);

@@ -206,6 +206,63 @@ describe('Candidate portal', () => {
     expect(JSON.parse(register.body)).toEqual({ fullName: 'Anika Rao', email: 'anika@example.com', password: 'same-password-1' });
   });
 
+  it('"Forgot your password?" asks for the email and shows the server\'s neutral answer', async () => {
+    const answer = 'If an account exists for that email, we have sent a link to reset the password. It works once, for 30 minutes.';
+    const calls = fakeServer({ ...loggedOut, '/auth/forgot-password': [202, { message: answer }] });
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Forgot your password?' }));
+    expect(screen.getByRole('heading', { name: 'Reset your password' })).toBeTruthy();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    await userEvent.type(screen.getByLabelText('Email'), 'anika@example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Send reset link' }));
+    expect(await screen.findByText(answer)).toBeTruthy();
+    expect(JSON.parse(calls.find((c) => c.path === '/auth/forgot-password').body)).toEqual({ email: 'anika@example.com' });
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('a reset link opens "Choose a new password", hides the secret from the address bar, then goes to login', async () => {
+    window.history.replaceState(null, '', '/#reset=abc_DEF-123');
+    const calls = fakeServer({ ...loggedOut, '/auth/reset-password': [204, null] });
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Choose a new password' })).toBeTruthy();
+    expect(window.location.hash).toBe('');
+    await userEvent.type(screen.getByLabelText('New password'), 'new-password-1');
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'new-password-1');
+    await userEvent.click(screen.getByRole('button', { name: 'Set new password' }));
+    expect(await screen.findByText('Your password has been changed. Log in with the new one.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Log in to apply' })).toBeTruthy();
+    expect(JSON.parse(calls.find((c) => c.path === '/auth/reset-password').body))
+      .toEqual({ token: 'abc_DEF-123', password: 'new-password-1' });
+  });
+
+  it('a reset link pasted into the already open portal switches to "Choose a new password"', async () => {
+    fakeServer(loggedOut);
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Log in to apply' });
+    window.history.replaceState(null, '', '/#reset=pasted123');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(await screen.findByRole('heading', { name: 'Choose a new password' })).toBeTruthy();
+    expect(window.location.hash).toBe('');
+  });
+
+  it('a reset link shows "Choose a new password" even to a candidate who is logged in', async () => {
+    window.history.replaceState(null, '', '/#reset=mine123');
+    const calls = fakeServer(loggedIn);
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Choose a new password' })).toBeTruthy();
+    expect(calls.some((c) => c.path === '/auth/me')).toBe(false);
+  });
+
+  it('a used or expired reset link shows the server\'s message', async () => {
+    window.history.replaceState(null, '', '/#reset=old');
+    fakeServer({ ...loggedOut, '/auth/reset-password': [400, { error: 'This reset link is invalid, already used or expired. Please ask for a new one.' }] });
+    render(<App />);
+    await userEvent.type(await screen.findByLabelText('New password'), 'new-password-1');
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'new-password-1');
+    await userEvent.click(screen.getByRole('button', { name: 'Set new password' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('already used or expired');
+  });
+
   it('"Show password" reveals what was typed, in both password fields, and hides it again', async () => {
     fakeServer(loggedOut);
     render(<App />);

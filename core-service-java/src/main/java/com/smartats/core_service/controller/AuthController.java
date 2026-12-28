@@ -3,8 +3,10 @@ package com.smartats.core_service.controller;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.smartats.core_service.dto.DeleteAccountRequest;
+import com.smartats.core_service.dto.ForgotPasswordRequest;
 import com.smartats.core_service.dto.LoginRequest;
 import com.smartats.core_service.dto.RegisterRequest;
+import com.smartats.core_service.dto.ResetPasswordRequest;
 import com.smartats.core_service.dto.UserResponse;
 import com.smartats.core_service.exception.ApiException;
 import com.smartats.core_service.model.User;
@@ -13,6 +15,7 @@ import com.smartats.core_service.security.AuthUser;
 import com.smartats.core_service.security.JwtService;
 import com.smartats.core_service.service.AccountDeletionService;
 import com.smartats.core_service.service.AuthService;
+import com.smartats.core_service.service.PasswordResetService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -24,6 +27,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Map;
+
 @RestController
 @Tag(name = "Auth", description = "Sign-up, login and the current user")
 @RequestMapping("/api/auth")
@@ -33,13 +38,15 @@ public class AuthController {
     private final JwtService jwtService;
     private final AuthCookies authCookies;
     private final AccountDeletionService accountDeletion;
+    private final PasswordResetService passwordReset;
 
     public AuthController(AuthService authService, JwtService jwtService, AuthCookies authCookies,
-                          AccountDeletionService accountDeletion) {
+                          AccountDeletionService accountDeletion, PasswordResetService passwordReset) {
         this.authService = authService;
         this.jwtService = jwtService;
         this.authCookies = authCookies;
         this.accountDeletion = accountDeletion;
+        this.passwordReset = passwordReset;
     }
 
     @Operation(summary = "Create a candidate account", description = "Public sign-up always creates a CANDIDATE. Recruiters are created with the server command `create-recruiter`.")
@@ -96,6 +103,29 @@ public class AuthController {
                 .build();
     }
 
+    @Operation(summary = "Ask for a password reset link",
+            description = "Always answers 202 with the same message, whether or not the email has an account. "
+                    + "If it does, a link that works once is emailed (at most 3 per account per 15 minutes).")
+    @PostMapping("/forgot-password")
+    public ResponseEntity<Map<String, String>> forgotPassword(@RequestBody(required = false) ForgotPasswordRequest request) {
+        passwordReset.requestReset(request == null ? null : request.email());
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("message",
+                "If an account exists for that email, we have sent a link to reset the password. It works once, for "
+                        + passwordReset.ttlMinutes() + " minutes."));
+    }
+
+    @Operation(summary = "Set a new password with a reset link",
+            description = "Takes the secret from the link and the new password (same rules as sign-up). "
+                    + "Logs out every existing session of the account. Does not log in.")
+    @PostMapping("/reset-password")
+    public ResponseEntity<Void> resetPassword(@RequestBody(required = false) ResetPasswordRequest request) {
+        if (request == null) {
+            throw ApiException.badRequest("Request body is required.");
+        }
+        passwordReset.resetPassword(request.token(), request.password());
+        return ResponseEntity.noContent().build();
+    }
+
     @Operation(summary = "Who am I", description = "The logged-in user, or 401.")
     @GetMapping("/me")
     public UserResponse me(@AuthenticationPrincipal AuthUser user) {
@@ -103,7 +133,7 @@ public class AuthController {
     }
 
     private ResponseEntity<UserResponse> loggedIn(HttpStatus status, User user) {
-        String token = jwtService.issue(user.getId());
+        String token = jwtService.issue(user.getId(), user.getSessionVersion());
         return ResponseEntity.status(status)
                 .header(HttpHeaders.SET_COOKIE, authCookies.create(token, user.getRole()))
                 .body(UserResponse.from(user));

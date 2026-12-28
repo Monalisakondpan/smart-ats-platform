@@ -51,15 +51,31 @@ public class JwtService {
         this.ttlMinutes = ttlMinutes;
     }
 
+    /** Claim holding the user's session version: a password reset raises it, retiring older tokens. */
+    static final String SESSION_VERSION = "sv";
+
+    /** What a valid token says. */
+    public record Token(int userId, int sessionVersion) {
+    }
+
     public String issue(Integer userId) {
-        return issue(userId, Instant.now());
+        return issue(userId, 0);
+    }
+
+    public String issue(Integer userId, int sessionVersion) {
+        return issue(userId, sessionVersion, Instant.now());
     }
 
     // package-private so tests can create old (expired) tokens
     String issue(Integer userId, Instant now) {
+        return issue(userId, 0, now);
+    }
+
+    String issue(Integer userId, int sessionVersion, Instant now) {
         try {
             JWTClaimsSet claims = new JWTClaimsSet.Builder()
                     .subject(String.valueOf(userId))
+                    .claim(SESSION_VERSION, sessionVersion)
                     .issueTime(Date.from(now))
                     .expirationTime(Date.from(now.plus(ttlMinutes, ChronoUnit.MINUTES)))
                     .build();
@@ -73,10 +89,19 @@ public class JwtService {
 
     /** Returns the user id, or empty for ANY problem (bad format, wrong signature, expired). */
     public Optional<Integer> parseUserId(String token) {
-        return parseUserId(token, Instant.now());
+        return parse(token).map(Token::userId);
     }
 
     Optional<Integer> parseUserId(String token, Instant now) {
+        return parse(token, now).map(Token::userId);
+    }
+
+    /** The user id and session version, or empty for ANY problem (bad format, wrong signature, expired). */
+    public Optional<Token> parse(String token) {
+        return parse(token, Instant.now());
+    }
+
+    Optional<Token> parse(String token, Instant now) {
         try {
             SignedJWT jwt = SignedJWT.parse(token);
             if (!JWSAlgorithm.HS256.equals(jwt.getHeader().getAlgorithm())) {
@@ -90,7 +115,8 @@ public class JwtService {
             if (expires == null || !expires.toInstant().isAfter(now)) {
                 return Optional.empty();
             }
-            return Optional.of(Integer.valueOf(claims.getSubject()));
+            Long version = claims.getLongClaim(SESSION_VERSION); // null in tokens from before resets existed
+            return Optional.of(new Token(Integer.parseInt(claims.getSubject()), version == null ? 0 : version.intValue()));
         } catch (ParseException | JOSEException | NumberFormatException e) {
             return Optional.empty();
         }

@@ -16,9 +16,16 @@ const MAX_REFRESHES = 5;
 const JOBS_PER_PAGE = 10;
 const APPS_PER_PAGE = 10;
 
+// A password reset link: http://.../#reset=SECRET (AuthPanel reads the secret).
+const RESET_LINK = /^#reset=/;
+
 function App() {
   // undefined = still checking the login cookie | null = logged out | object = logged in
-  const [user, setUser] = useState(undefined);
+  // undefined = still checking. A password reset link starts logged out: it always shows
+  // "Choose a new password", even to someone logged in here (the reset ends every session anyway).
+  // Read once, on the first render: AuthPanel takes the secret out of the address bar right away.
+  const [openedWithResetLink] = useState(() => RESET_LINK.test(window.location.hash));
+  const [user, setUser] = useState(openedWithResetLink ? null : undefined);
   const [jobPage, setJobPage] = useState(EMPTY_PAGE);
   // Until the first answer arrives, say "Loading…", never "no open positions".
   const [jobsLoaded, setJobsLoaded] = useState(false);
@@ -104,10 +111,22 @@ function App() {
   useEffect(() => {
     loadJobs(0);
 
-    api('/auth/me')
-      .then(startSession)
-      .catch(() => setUser(null)); // 401 = not logged in, that is fine
-  }, []);
+    if (!openedWithResetLink) {
+      api('/auth/me')
+        .then(startSession)
+        .catch(() => setUser(null)); // 401 = not logged in, that is fine
+    }
+    // The same for a reset link pasted into this tab while it is open (only the #fragment changes).
+    const onHashChange = () => {
+      if (!RESET_LINK.test(window.location.hash)) return;
+      stopAutoRefresh();
+      setUser(null);
+      setMyApps(EMPTY_PAGE);
+      setResumeFile(null);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [openedWithResetLink]); // never changes: runs once, on page load
 
   const handleLoggedIn = (loggedInUser) => {
     setStatusMsg({ type: '', text: '' });

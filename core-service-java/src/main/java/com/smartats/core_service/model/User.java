@@ -29,6 +29,10 @@ public class User {
     @Column(nullable = false)
     private String role;
 
+    // Carried in every login token; a password reset adds one, so tokens issued before it stop working.
+    @Column(name = "session_version", nullable = false)
+    private int sessionVersion;
+
     public Integer getId() { return id; }
 
     public String getFullName() { return fullName; }
@@ -42,4 +46,7 @@ public class User {
 
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
+
+    public int getSessionVersion() { return sessionVersion; }
+    public void setSessionVersion(int sessionVersion) { this.sessionVersion = sessionVersion; }
 }
