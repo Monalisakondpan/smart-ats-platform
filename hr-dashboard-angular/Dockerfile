@@ -15,10 +15,14 @@ RUN npm ci
 
 COPY . .
 RUN npm run build
+# The Java API's origin, the one address the page may call besides itself (Content-Security-Policy).
+ARG API_ORIGIN=http://localhost:8080
+RUN sed -i "s|__API_ORIGIN__|${API_ORIGIN}|" security-headers.conf
 
 # ---- 2. runtime -----------------------------------------------------------
 # The "unprivileged" nginx image runs as a normal user (not root) on port 8080.
 FROM nginxinc/nginx-unprivileged:alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /src/security-headers.conf /etc/nginx/security-headers.conf
 COPY --from=build /src/dist/hr-dashboard-angular/browser /usr/share/nginx/html
 EXPOSE 8080

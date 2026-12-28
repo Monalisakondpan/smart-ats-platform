@@ -1,0 +1,4 @@
+# OWASP ZAP baseline scan rules (zap-baseline.py -c rules.tsv). Columns: rule id, action, why.
+# Every rule not listed is a WARN, and CI fails on ANY warning: new findings must be fixed or listed here with a reason.
+10049	IGNORE	(Storable / non-storable content: informational. Hashed .js/.css files are meant to be cached for a year; API answers are meant to be no-store.)
+10109	IGNORE	(Modern web application: informational, it only notes that the pages run JavaScript.)

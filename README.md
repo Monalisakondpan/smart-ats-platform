@@ -71,6 +71,7 @@ command, with tests and CI on every pull request, logs, metrics, dashboards, ale
 **Security**
 - Login with a JWT in an HttpOnly cookie (one cookie per kind of account, so a candidate and a recruiter can be logged in side by side in one browser), bcrypt passwords, CSRF header check.
 - Forgot password: a single-use reset link that expires after 30 minutes. Only its hash is stored, the answer never reveals whether an email has an account, and a reset logs out every session.
+- Strict Content-Security-Policy and other security headers on both sites, checked on every pull request by an OWASP ZAP scan of the running stack (DAST) next to CodeQL (SAST).
 - Roles and ownership: a recruiter only ever sees their own jobs' candidates; a candidate only
   their own applications. "Not yours" answers the same 404 as "does not exist".
 - Login rate limiting, a password-hashing bulkhead, input limits everywhere, no secrets in git.
@@ -213,6 +214,7 @@ docs/                    AI design, performance results, runbook
 | [docs/performance.md](docs/performance.md) | Load test results, the bottlenecks found and how they were fixed |
 | [docs/privacy.md](docs/privacy.md) | What personal data is kept, who sees it, what goes to the AI provider, retention, known gaps |
 | [docs/threat-model.md](docs/threat-model.md) | STRIDE threat model: trust boundaries, threats, controls and where each is tested; SAST with CodeQL |
+| [docs/security-testing.md](docs/security-testing.md) | SAST (CodeQL), secret scanning and DAST (OWASP ZAP in CI): what each finds, what the scan found and how it was fixed |
 | [docs/adr/](docs/adr/README.md) | Design decisions: outbox, AI suggests / people decide, hybrid search, queue retries |
 | [docs/code-review.md](docs/code-review.md) | How changes are reviewed, with the real bugs each rule catches |
 | [docs/integrations.md](docs/integrations.md) | CSV export, candidate emails, the signed webhook, and the outbox that delivers them |

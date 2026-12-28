@@ -21,7 +21,8 @@ Each row names a threat, the control that answers it, and where the control is t
 | | Old sessions living on after a password reset | Each login token carries the user's session version; a reset raises it, so every older token is refused | `ApplicationFlowIT`, `JwtServiceTest` |
 | | Filling someone's inbox with reset emails | At most 3 reset links per account per 15 minutes | `ApplicationFlowIT` |
 | | Anyone registering as a recruiter | Sign-up creates candidates only; recruiters are created by an operator command | `AuthService`, README |
-| **T**ampering | Cross-site request forgery | Every POST/PATCH/DELETE needs the `X-Requested-With` header, which other sites cannot send | `SecurityConfig`, API docs test |
+| **T**ampering | Cross-site scripting (XSS) | React and Angular escape all text; a strict Content-Security-Policy (scripts only from our own files, no inline scripts, dashboard styles only with a per-page nonce) | ZAP scan in CI, docs/security-testing.md |
+| | Cross-site request forgery | Every POST/PATCH/DELETE needs the `X-Requested-With` header, which other sites cannot send | `SecurityConfig`, API docs test |
 | | Invalid stage moves | Server-side stage rules; the UI is never trusted | `ApplicationService` tests |
 | | Forged webhooks | HMAC-SHA256 signature over the body; weak secrets refused at startup | `NotificationsTest`, docs/integrations.md |
 | | Spreadsheet formula injection in CSV export | Cells starting with `= + - @` are neutralised | CSV export tests |
@@ -44,12 +45,14 @@ Each row names a threat, the control that answers it, and where the control is t
 
 - **SAST:** CodeQL (`security-extended` queries) scans Java, Python and TypeScript/JavaScript on every
   pull request and weekly (`.github/workflows/codeql.yml`). Findings appear under Security → Code scanning.
+- **DAST:** an OWASP ZAP baseline scan of the running portal, dashboard and API on every pull request;
+  any warning fails it. Findings and fixes: [security-testing.md](security-testing.md).
 - **Secrets:** GitHub secret scanning with push protection, and GitGuardian on every pull request.
 - **Review:** the pull request template and [code-review.md](code-review.md) carry the security checks.
 
 ## Known gaps
 
-- **No DAST yet.** A next step is an OWASP ZAP baseline scan against the running Docker stack in CI.
+- **No active or logged-in DAST.** The ZAP scan is the passive baseline (see security-testing.md).
 - **No HTTPS locally.** Production needs TLS in front of both sites and the API (cookies would then be `Secure`).
 - **Rate limits are in memory:** they reset on restart and are per instance. Several instances would need a shared store (Redis).
 - **No encryption at rest** for the database or resume files (see docs/privacy.md).

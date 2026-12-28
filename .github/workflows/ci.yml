@@ -1,7 +1,8 @@
 # ---------------------------------------------------------------------------
 # CI: on every push to main and every pull request, GitHub runs ALL linters and
 # tests of all 4 apps, and builds every Docker image. A red X = do not merge.
-# The 5 jobs run in parallel on fresh Linux machines.
+# The jobs run in parallel on fresh Linux machines. One of them starts the sites and scans them
+# with OWASP ZAP (DAST, docs/security-testing.md).
 # ---------------------------------------------------------------------------
 name: CI
 
@@ -140,6 +141,46 @@ jobs:
           GRAFANA_ADMIN_PASSWORD: ci-build-only
           POSTGRES_PASSWORD: ci-build-only
           RABBITMQ_PASSWORD: ci-build-only
+
+  dast:
+    name: Security scan of the running sites (OWASP ZAP baseline)
+    runs-on: ubuntu-latest
+    env:
+      # compose refuses to run without these (no default passwords); throwaway values for this run only
+      GRAFANA_ADMIN_PASSWORD: ci-scan-only
+      POSTGRES_PASSWORD: ci-scan-only
+      RABBITMQ_PASSWORD: ci-scan-only
+    steps:
+      - uses: actions/checkout@v5
+      # DAST: unlike CodeQL (which reads the code), ZAP looks at the RUNNING sites, as an attacker would.
+      - name: Start the API and both websites
+        run: >
+          docker compose up -d --build --wait --wait-timeout 300
+          postgres rabbitmq core-service candidate-portal hr-dashboard
+      # Baseline scan: crawls each site and checks every answer (headers, cookies, leaks). Passive only:
+      # it sends no attacks that change data. Rules and the reasons for ignoring any: .zap/rules.tsv.
+      # ANY warning fails the job, so a missing or weakened security header cannot slip back in.
+      - name: Scan the portal, the dashboard and the API
+        run: |
+          mkdir -p zap && cp .zap/rules.tsv zap/ && chmod -R 777 zap
+          failed=0
+          for target in portal=http://localhost:5173 dashboard=http://localhost:4200 api=http://localhost:8080/api/jobs; do
+            name="${target%%=*}"
+            echo "::group::ZAP baseline: $name"
+            docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:2.17.1 \
+              zap-baseline.py -t "${target#*=}" -c rules.tsv -m 1 -r "$name.html" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-reports
+          path: zap/*.html
+      - name: Service logs (only when something failed)
+        if: failure()
+        run: docker compose logs --tail 80 core-service candidate-portal hr-dashboard
 
   monitoring:
     name: Monitoring (Prometheus config, alert tests, dashboard)
