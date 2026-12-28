@@ -22,6 +22,12 @@ class JwtServiceTest {
     }
 
     @Test
+    void tokenCarriesTheSessionVersion() {
+        assertEquals(Optional.of(new JwtService.Token(5, 3)), service.parse(service.issue(5, 3)));
+        assertEquals(Optional.of(new JwtService.Token(5, 0)), service.parse(service.issue(5)));
+    }
+
+    @Test
     void tokenSignedWithAnotherSecretIsRejected() {
         JwtService other = new JwtService("another-secret-that-is-also-long-enough-999", 60);
         assertEquals(Optional.empty(), service.parseUserId(other.issue(5)));

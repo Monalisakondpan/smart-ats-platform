@@ -18,13 +18,17 @@ Each row names a threat, the control that answers it, and where the control is t
 | **S**poofing | Password guessing | bcrypt; 429 after 5 failures per account+address or 20 per address in 15 min | `LoginRateLimiter` tests, alert `PossiblePasswordGuessing` |
 | | Stolen session token via script | JWT in an HttpOnly, SameSite cookie, never readable by JavaScript | `AuthController`, API docs |
 | | One login taking over another in a shared browser | Separate `ats_candidate` and `ats_recruiter` cookies; each site names itself (`X-ATS-App`), logs in only its own kind of account, and a token is accepted only from its role's cookie | `ApplicationFlowIT` separate-login tests |
+| | Old sessions living on after a password reset | Each login token carries the user's session version; a reset raises it, so every older token is refused | `ApplicationFlowIT`, `JwtServiceTest` |
+| | Filling someone's inbox with reset emails | At most 3 reset links per account per 15 minutes | `ApplicationFlowIT` |
 | | Anyone registering as a recruiter | Sign-up creates candidates only; recruiters are created by an operator command | `AuthService`, README |
 | **T**ampering | Cross-site request forgery | Every POST/PATCH/DELETE needs the `X-Requested-With` header, which other sites cannot send | `SecurityConfig`, API docs test |
 | | Invalid stage moves | Server-side stage rules; the UI is never trusted | `ApplicationService` tests |
 | | Forged webhooks | HMAC-SHA256 signature over the body; weak secrets refused at startup | `NotificationsTest`, docs/integrations.md |
 | | Spreadsheet formula injection in CSV export | Cells starting with `= + - @` are neutralised | CSV export tests |
 | **R**epudiation | "I never moved that candidate" | Each stage change stores the previous stage and time; AI suggestion decisions store who and when; logs carry request IDs | `ai_suggestions`, structured logs |
-| **I**nformation disclosure | Reading another recruiter's data (IDOR) | Ownership check on every job/application endpoint; not yours = 404 | integration tests per endpoint |
+| **I**nformation disclosure | Finding out who has an account via "forgot password" | Same 202 answer for every email; the email is sent in the background so the reply time does not differ | `ApplicationFlowIT` forgot-password tests |
+| | Reset link leaked from logs or the database | Secret only in the link's #fragment (never sent to servers); only its SHA-256 hash stored; works once, for 30 minutes, newest link only | `ApplicationFlowIT` forgot-password tests |
+| | Reading another recruiter's data (IDOR) | Ownership check on every job/application endpoint; not yours = 404 | integration tests per endpoint |
 | | Candidates seeing scores or AI views | Candidate role gets 403 on recruiter-only endpoints | `SecurityConfig` tests |
 | | Personal data in logs or to the LLM | Emails, phones and links redacted before the LLM; no emails in logs; webhooks carry IDs only | redaction tests, log scan in docs/privacy.md |
 | | Secrets in the repository | `.env` ignored; secret scanning + push protection; gitleaks over full history: clean | GitHub settings, GitGuardian checks |

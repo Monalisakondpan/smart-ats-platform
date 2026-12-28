@@ -91,6 +91,9 @@ const MAX_POLLS = 10;
 const JOBS_PER_PAGE = 10;
 const CANDIDATES_PER_PAGE = 20;
 
+/** A password reset link: http://.../#reset=SECRET (the login screen reads the secret). */
+const RESET_LINK = /^#reset=/;
+
 @Component({
   selector: 'app-root',
   standalone: true,
@@ -123,6 +126,13 @@ export class App implements OnInit, OnDestroy {
   newPassMark = 60;
 
   ngOnInit() {
+    // A password reset link always shows "Choose a new password", even to someone logged in here:
+    // the reset ends every session anyway. Also for a link pasted into this open tab.
+    window.addEventListener('hashchange', this.onHashChange);
+    if (RESET_LINK.test(window.location.hash)) {
+      this.user.set(null);
+      return;
+    }
     // Still logged in from before (valid cookie)? Then go straight to the dashboard.
     this.http.get<User>(`${API_BASE}/auth/me`).subscribe({
       next: (user) => {
@@ -135,7 +145,12 @@ export class App implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     this.stopPolling();
+    window.removeEventListener('hashchange', this.onHashChange);
   }
+
+  private onHashChange = () => {
+    if (RESET_LINK.test(window.location.hash) && this.user()) this.clearSession('');
+  };
 
   onLoggedIn(user: User) {
     this.user.set(user);

@@ -51,8 +51,10 @@ public class JwtCookieFilter extends OncePerRequestFilter {
             if (token == null) {
                 continue;
             }
-            var found = jwtService.parseUserId(token)
-                    .flatMap(userRepository::findById)
+            var parsed = jwtService.parse(token);
+            // A token from before the user's last password reset carries an older session version.
+            var found = parsed.flatMap(t -> userRepository.findById(t.userId()))
+                    .filter(user -> user.getSessionVersion() == parsed.get().sessionVersion())
                     .filter(user -> AuthCookies.nameForRole(user.getRole()).equals(name));
             if (found.isPresent()) {
                 var user = found.get();

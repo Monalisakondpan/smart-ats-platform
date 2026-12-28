@@ -250,6 +250,22 @@ class NotificationsTest {
                 .isInstanceOf(PermanentDeliveryException.class);
     }
 
+    @Test
+    void thePasswordResetEmailHasTheLinkTheTimeLimitAndWhatToDoIfItWasNotYou() {
+        JavaMailSender mail = mock(JavaMailSender.class);
+        EmailSender sender = new EmailSender(provider(mail), "x@y", "http://p");
+        sender.sendPasswordReset("anika@example.com", "Anika\r\nBcc: x@y.com", "http://p/#reset=abc", 30);
+        ArgumentCaptor<SimpleMailMessage> sent = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mail).send(sent.capture());
+        assertThat(sent.getValue().getTo()).containsExactly("anika@example.com");
+        assertThat(sent.getValue().getSubject()).isEqualTo("Reset your Smart ATS password");
+        assertThat(sent.getValue().getText()).startsWith("Hello Anika Bcc: x@y.com,")
+                .contains("http://p/#reset=abc", "30 minutes", "did not ask for this");
+        // A name cannot add mail lines or headers.
+        assertThatThrownBy(() -> sender.sendPasswordReset("a@b.com\nBcc: c@d.com", "x", "l", 30))
+                .isInstanceOf(PermanentDeliveryException.class);
+    }
+
     // ------------------------------------------------------------------ webhook, against a real HTTP server
     @Test
     void theWebhookIsSignedSoTheReceiverCanCheckIt() throws Exception {
