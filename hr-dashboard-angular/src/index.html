@@ -8,6 +8,7 @@
   <link rel="icon" type="image/x-icon" href="favicon.ico">
 </head>
 <body>
-  <app-root></app-root>
+  <!-- nginx replaces CSP_NONCE with a new random value on every page load (security-headers.conf). -->
+  <app-root ngCspNonce="CSP_NONCE"></app-root>
 </body>
 </html>

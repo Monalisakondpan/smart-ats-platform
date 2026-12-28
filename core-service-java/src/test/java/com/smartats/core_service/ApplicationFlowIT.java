@@ -512,8 +512,9 @@ class ApplicationFlowIT {
         mails = waitFor(() -> mailsTo(address), found -> found.size() == 2);
         assertThat(mails).extracting(m -> m.path("Subject").asString())
                 .contains("Your application for Backend Software Engineer");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE application_id = ? AND status <> 'SENT'",
-                Integer.class, appId)).isZero();
+        // The sender marks the row SENT just after the mail server took the email: wait for that too.
+        waitFor(() -> jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE application_id = ? AND status <> 'SENT'",
+                Integer.class, appId), unsent -> unsent == 0);
     }
 
     @Test

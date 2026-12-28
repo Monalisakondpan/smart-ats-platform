@@ -21,6 +21,7 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.header.writers.CrossOriginResourcePolicyHeaderWriter;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -85,6 +86,11 @@ public class SecurityConfig {
                 // CSRF is handled by SameSite cookies + the X-Requested-With header (CsrfHeaderFilter)
                 .csrf(csrf -> csrf.disable())
                 .cors(Customizer.withDefaults())
+                // Spring's default headers (nosniff, DENY framing, no caching) plus Cross-Origin-Resource-Policy:
+                // no other page may embed API answers (found by the OWASP ZAP scan). Our sites call the API
+                // with CORS requests, which this header does not affect.
+                .headers(headers -> headers.crossOriginResourcePolicy(corp -> corp.policy(
+                        CrossOriginResourcePolicyHeaderWriter.CrossOriginResourcePolicy.SAME_ORIGIN)))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
