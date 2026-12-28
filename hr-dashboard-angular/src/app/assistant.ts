@@ -20,6 +20,21 @@ export interface AssistantAnswer {
  * Ask the AI assistant about my jobs and candidates. It can only read (the server gives it
  * read-only tools); every decision stays with the recruiter, in the dashboard.
  */
+/**
+ * The model is told to answer in plain text, but sometimes still writes Markdown ("**Farhan Ali**",
+ * "*Missing:*", "# Heading"). The answer is shown as text (never as HTML), so the marks would show
+ * up as raw asterisks: they are removed here, and list stars become bullets.
+ */
+export function plainText(answer: string): string {
+  return answer
+    .replace(/^#{1,6}\s+/gm, '')                 // headings
+    .replace(/^(\s*)[*-]\s+/gm, '$1• ')          // "* item" / "- item" -> "• item"
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')          // **bold**
+    .replace(/__([^_\n]+)__/g, '$1')              // __bold__
+    .replace(/(^|[\s(])\*([^*\s][^*\n]*?)\*(?=[\s.,;:)!?]|$)/gm, '$1$2') // *italic*
+    .replace(/`([^`\n]+)`/g, '$1');               // `code`
+}
+
 @Component({
   selector: 'app-assistant',
   standalone: true,
@@ -40,7 +55,7 @@ export interface AssistantAnswer {
         @if (error()) {
           <p class="alert" role="alert">{{ error() }}</p>
         } @else if (reply(); as r) {
-          <p class="assistant-answer">{{ r.answer }}</p>
+          <p class="assistant-answer">{{ plain(r.answer) }}</p>
           @if (r.steps.length > 0) {
             <details class="assistant-steps">
               <summary>How it found this ({{ r.steps.length }} {{ r.steps.length === 1 ? 'lookup' : 'lookups' }})</summary>
@@ -61,6 +76,7 @@ export interface AssistantAnswer {
 })
 export class Assistant {
   private http = inject(HttpClient);
+  readonly plain = plainText;
 
   /** Emitted when the answer created a suggestion, so the approval list can show it. */
   suggested = output<void>();
