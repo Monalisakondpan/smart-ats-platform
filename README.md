@@ -123,6 +123,33 @@ monitoring checks, CodeQL and an OWASP ZAP scan ([ci.yml](.github/workflows/ci.y
 | [runbook.md](docs/runbook.md) | What each alert means and how to fix it |
 | [adr/](docs/adr/README.md) | Architecture decision records |
 
+## Roadmap
+
+What comes next, most of it already listed as a known gap in the docs:
+
+**Deployment and scale**
+- Deploy to the cloud behind HTTPS (cookies then `Secure`), with Kubernetes manifests or Helm.
+- Move the login and assistant rate limits to Redis, so several API instances share them.
+- Encrypted storage and backups for the database and resume files.
+
+**Security**
+- Logged-in, active OWASP ZAP scan (today it is the passive baseline).
+- Email verification on sign-up and two-factor login for recruiters.
+
+**Product**
+- Candidate consent before the resume goes to the AI provider, and a retention rule
+  (delete applications 12 months after the job closes).
+- Interview scheduling, and teams of recruiters sharing a company's jobs.
+- OCR, so scanned (image-only) PDF resumes can be read too.
+
+**AI**
+- An MCP server, so AI tools such as Claude Desktop can use the read-only recruiter tools.
+- More borderline eval cases (longer resumes, resumes in other formats) before trusting new models.
+
+**Quality**
+- End-to-end browser tests (Playwright) in CI, and a manual screen-reader pass (NVDA).
+- Tracing across Java and Python with OpenTelemetry.
+
 ## License
 
 [MIT](LICENSE) © 2026 Monalisa Kondpan. You may use, copy and change this code, but every copy
