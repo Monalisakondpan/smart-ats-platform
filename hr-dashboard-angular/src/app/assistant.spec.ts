@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Assistant } from './assistant';
+import { Assistant, plainText } from './assistant';
 import { API_BASE, apiInterceptor } from './api';
 
 describe('Assistant', () => {
@@ -81,5 +81,16 @@ describe('Assistant', () => {
     fixture.detectChanges();
     http.expectNone(`${API_BASE}/assistant/ask`);
     expect(fixture.nativeElement.textContent).toContain('Type a question');
+  });
+});
+
+describe('plainText', () => {
+  it('removes the Markdown the model sometimes writes, keeping the words', () => {
+    const answer = '# Top picks\n1. **Farhan Ali (#12)** – match 81.7%.\n   *Found skills:* Java, Docker.\n* Gita Rao\n- `Kafka` missing';
+    expect(plainText(answer)).toBe('Top picks\n1. Farhan Ali (#12) – match 81.7%.\n   Found skills: Java, Docker.\n• Gita Rao\n• Kafka missing');
+  });
+
+  it('leaves plain answers and lone stars alone', () => {
+    expect(plainText('Farhan scored 81.7% (5 * 2 = 10 points).')).toBe('Farhan scored 81.7% (5 * 2 = 10 points).');
   });
 });
